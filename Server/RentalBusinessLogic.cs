@@ -14,6 +14,11 @@ public class RentalBusinessLogic
 {
 	private readonly InMemoryRepository _repo;
 
+	public event Action<Car>? CarReserved;
+	public event Action<Rental>? RentalCreated;
+	public event Action<Rental>? RentalCancelled;
+	public event Action<Rental>? CarReturned;
+
 	public RentalBusinessLogic(InMemoryRepository repo)
 	{
 		_repo = repo;
@@ -125,7 +130,8 @@ public class RentalBusinessLogic
 		_repo.Rentals.Add(rental);
 		_repo.Payments.Add(payment);
 
-		// Событие RentalCreated / CarReserved логировалось бы здесь.
+		CarReserved?.Invoke(car);
+		RentalCreated?.Invoke(rental);
 
 		return Ok(request, rental);
 	}
@@ -162,7 +168,7 @@ public class RentalBusinessLogic
 			car.IsAvailable = true;
 		}
 
-		// Событие RentalCancelled.
+		RentalCancelled?.Invoke(rental);
 
 		return Ok(request, rental);
 	}
@@ -214,7 +220,7 @@ public class RentalBusinessLogic
 			}
 		}
 
-		// Событие CarReturned.
+		CarReturned?.Invoke(rental);
 
 		return Ok(request, rental);
 	}
