@@ -3,10 +3,6 @@ using CarRentalSystem.Shared.Protocol;
 
 namespace CarRentalSystem.Client;
 
-/// <summary>
-/// Формирует объекты Request для каждой из 4 операций варианта
-/// (SearchCar, CreateRental, CancelRental, ReturnCar).
-/// </summary>
 public static class RequestBuilder
 {
     public static Request BuildSearchCarRequest(string? city)

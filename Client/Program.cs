@@ -1,25 +1,19 @@
 namespace CarRentalSystem.Client;
 
-/// <summary>
-/// Точка входа клиента. Отвечает за пользовательский интерфейс (меню)
-/// и связывает ввод пользователя -> RequestBuilder -> Client -> вывод ответа.
-/// </summary>
 internal class Program
 {
     private static async Task Main(string[] args)
     {
-        Console.WriteLine("=== Car Rental System — Клиент ===");
 
         var client = new RentalClient(host: "127.0.0.1", port: 5000);
 
         try
         {
             await client.ConnectAsync();
-            Console.WriteLine("Подключение к серверу установлено.\n");
+            Console.WriteLine("Подключение к серверу установлено\n");
         }
         catch (Exception ex)
         {
-            // Требование 8: сервер недоступен
             Console.WriteLine($"Не удалось подключиться к серверу: {ex.Message}");
             return;
         }
@@ -50,13 +44,12 @@ internal class Program
                         running = false;
                         break;
                     default:
-                        Console.WriteLine("Неизвестный пункт меню, попробуйте снова.");
+                        Console.WriteLine("Неизвестный пункт меню, попробуйте снова");
                         break;
                 }
             }
             catch (Exception ex)
             {
-                // Требование 8: ошибка сетевого взаимодействия во время запроса
                 Console.WriteLine($"Ошибка при обращении к серверу: {ex.Message}");
             }
 
@@ -69,11 +62,11 @@ internal class Program
     private static void PrintMenu()
     {
         Console.WriteLine("Выберите операцию:");
-        Console.WriteLine("  1 - Поиск автомобилей (SearchCar)");
-        Console.WriteLine("  2 - Оформить аренду (CreateRental)");
-        Console.WriteLine("  3 - Отменить аренду (CancelRental)");
-        Console.WriteLine("  4 - Вернуть автомобиль (ReturnCar)");
-        Console.WriteLine("  0 - Выход");
+        Console.WriteLine("1 - Поиск автомобилей");
+        Console.WriteLine("2 - Оформить аренду");
+        Console.WriteLine("3 - Отменить аренду");
+        Console.WriteLine("4 - Вернуть автомобиль");
+        Console.WriteLine("0 - Выход");
         Console.Write("> ");
     }
 
@@ -96,10 +89,10 @@ internal class Program
         Console.Write("Id клиента (CustomerId): ");
         var customerId = Console.ReadLine() ?? string.Empty;
 
-        Console.Write("Дата начала аренды (yyyy-MM-dd): ");
+        Console.Write("Дата начала аренды (dd.MM.yyyy): ");
         var startDate = Console.ReadLine() ?? string.Empty;
 
-        Console.Write("Дата окончания аренды (yyyy-MM-dd): ");
+        Console.Write("Дата окончания аренды (dd.MM.yyyy): ");
         var endDate = Console.ReadLine() ?? string.Empty;
 
         var request = RequestBuilder.BuildCreateRentalRequest(carId, customerId, startDate, endDate);

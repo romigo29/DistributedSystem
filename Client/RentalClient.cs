@@ -5,10 +5,6 @@ using CarRentalSystem.Shared.Protocol;
 
 namespace CarRentalSystem.Client;
 
-/// <summary>
-/// Отвечает за сетевое взаимодействие с сервером: подключение,
-/// отправку Request и получение Response по протоколу "одна JSON-строка на сообщение".
-/// </summary>
 public class RentalClient
 {
     private readonly string _host;
@@ -36,16 +32,16 @@ public class RentalClient
     public async Task<Response> SendAsync(Request request)
     {
         if (_writer is null || _reader is null)
-            throw new InvalidOperationException("Клиент не подключен к серверу.");
+            throw new InvalidOperationException("Клиент не подключен к серверу");
 
         var json = JsonSerializer.Serialize(request);
         await _writer.WriteLineAsync(json);
 
         var responseLine = await _reader.ReadLineAsync()
-            ?? throw new IOException("Сервер закрыл соединение без ответа.");
+            ?? throw new IOException("Сервер закрыл соединение без ответа");
 
         return JsonSerializer.Deserialize<Response>(responseLine)
-            ?? throw new IOException("Не удалось разобрать ответ сервера.");
+            ?? throw new IOException("Не удалось разобрать ответ сервера");
     }
 
     public void Disconnect()

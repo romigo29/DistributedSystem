@@ -7,9 +7,6 @@ public enum PaymentStatus
     Failed
 }
 
-/// <summary>
-/// Оплата по договору аренды.
-/// </summary>
 public class Payment
 {
     public int Id { get; set; }

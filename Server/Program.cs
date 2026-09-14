@@ -6,7 +6,6 @@ internal class Program
 {
     private static async Task Main(string[] args)
     {
-        Console.WriteLine("=== Car Rental System — Сервер ===");
 
         var repository = new InMemoryRepository();
         repository.SeedTestData();
@@ -18,22 +17,22 @@ internal class Program
 
 		businessLogic.CarReserved += car =>
 		{
-			Console.WriteLine($"[СОБЫТИЕ] Автомобиль #{car.Id} зарезервирован");
+			Console.WriteLine($"[СОБЫТИЕ] Автомобиль №{car.Id} зарезервирован");
 		};
 
 		businessLogic.RentalCreated += rental =>
 		{
-			Console.WriteLine($"[СОБЫТИЕ] Аренда #{rental.Id} создана");
+			Console.WriteLine($"[СОБЫТИЕ] Аренда №{rental.Id} создана");
 		};
 
 		businessLogic.RentalCancelled += rental =>
 		{
-			Console.WriteLine($"[СОБЫТИЕ] Аренда #{rental.Id} отменена");
+			Console.WriteLine($"[СОБЫТИЕ] Аренда №{rental.Id} отменена");
 		};
 
 		businessLogic.CarReturned += rental =>
 		{
-			Console.WriteLine($"[СОБЫТИЕ] Автомобиль по аренде #{rental.Id} возвращён");
+			Console.WriteLine($"[СОБЫТИЕ] Автомобиль по аренде №{rental.Id} возвращён");
 		};
 
 		await server.StartAsync();

@@ -1,8 +1,5 @@
 namespace CarRentalSystem.Shared.Models;
 
-/// <summary>
-/// Клиент, оформляющий аренду автомобиля.
-/// </summary>
 public class Customer
 {
     public int Id { get; set; }

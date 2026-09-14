@@ -6,10 +6,6 @@ using CarRentalSystem.Shared.Protocol;
 
 namespace CarRentalSystem.Server;
 
-/// <summary>
-/// Бизнес-логика предметной области "Аренда автомобилей".
-/// Реализует 4 операции варианта: SearchCar, CreateRental, CancelRental, ReturnCar.
-/// </summary>
 public class RentalBusinessLogic
 {
 	private readonly InMemoryRepository _repo;
@@ -29,7 +25,6 @@ public class RentalBusinessLogic
 		var payload = Deserialize<SearchCarPayload>(request);
 
 		var results = _repo.Cars
-			.Where(c => c.IsAvailable)
 			.Where(c => string.IsNullOrWhiteSpace(payload.City)
 						|| _repo.Locations.Any(l =>
 							l.Id == c.LocationId &&
@@ -45,19 +40,18 @@ public class RentalBusinessLogic
 	{
 		var payload = Deserialize<CreateRentalPayload>(request);
 
-		// ID объектов имеют тип int
 		if (!int.TryParse(payload.CarId, out var carId))
 		{
 			throw new DomainException(
 				ErrorCode.InvalidInput,
-				"Поле 'CarId' должно быть корректным числом.");
+				"Поле 'CarId' должно быть корректным числом");
 		}
 
 		if (!int.TryParse(payload.CustomerId, out var customerId))
 		{
 			throw new DomainException(
 				ErrorCode.InvalidInput,
-				"Поле 'CustomerId' должно быть корректным числом.");
+				"Поле 'CustomerId' должно быть корректным числом");
 		}
 
 		var car = FindOrThrow(
@@ -65,26 +59,21 @@ public class RentalBusinessLogic
 			c => c.Id == carId,
 			"Автомобиль не найден.");
 
-		if (!car.IsAvailable)
-		{
-			throw new DomainException(
-				ErrorCode.InvalidInput,
-				"Автомобиль уже забронирован.");
-		}
-
 		var customer = FindOrThrow(
 			_repo.Customers,
 			c => c.Id == customerId,
-			"Клиент не найден.");
+			"Клиент не найден");
 
-		if (!DateTime.TryParse(
+		if (!DateTime.TryParseExact(
 				payload.StartDate,
+				"dd.MM.yyyy",
 				CultureInfo.InvariantCulture,
 				DateTimeStyles.None,
 				out var startDate)
 			||
-			!DateTime.TryParse(
+			!DateTime.TryParseExact(
 				payload.EndDate,
+				"dd.MM.yyyy",
 				CultureInfo.InvariantCulture,
 				DateTimeStyles.None,
 				out var endDate)
@@ -93,7 +82,14 @@ public class RentalBusinessLogic
 		{
 			throw new DomainException(
 				ErrorCode.InvalidInput,
-				"Некорректный диапазон дат аренды.");
+				"Некорректный диапазон дат аренды");
+		}
+
+		if (HasConflictingRental(car.Id, startDate, endDate))
+		{
+			throw new DomainException(
+				ErrorCode.InvalidInput,
+				"Автомобиль уже забронирован на выбранный период");
 		}
 
 		var rental = new Rental
@@ -125,8 +121,6 @@ public class RentalBusinessLogic
 
 		rental.PaymentId = payment.Id;
 
-		car.IsAvailable = false;
-
 		_repo.Rentals.Add(rental);
 		_repo.Payments.Add(payment);
 
@@ -142,31 +136,19 @@ public class RentalBusinessLogic
 
 		if (!int.TryParse(payload.RentalId, out var rentalId))
 		{
-			throw new DomainException(
-				ErrorCode.InvalidInput,
-				"Поле 'RentalId' должно быть корректным числом.");
+			throw new DomainException(ErrorCode.InvalidInput, "Поле 'RentalId' должно быть корректным числом");
 		}
 
-		var rental = FindOrThrow(
-			_repo.Rentals,
-			r => r.Id == rentalId,
-			"Аренда не найдена.");
+		var rental = FindOrThrow(_repo.Rentals, r => r.Id == rentalId, "Аренда не найдена");
 
 		if (rental.Status is RentalStatus.Completed or RentalStatus.Cancelled)
 		{
 			throw new DomainException(
 				ErrorCode.InvalidInput,
-				$"Аренду в статусе '{rental.Status}' отменить нельзя.");
+				$"Аренду в статусе '{rental.Status}' отменить нельзя");
 		}
 
 		rental.Status = RentalStatus.Cancelled;
-
-		var car = _repo.Cars.FirstOrDefault(c => c.Id == rental.CarId);
-
-		if (car is not null)
-		{
-			car.IsAvailable = true;
-		}
 
 		RentalCancelled?.Invoke(rental);
 
@@ -181,32 +163,23 @@ public class RentalBusinessLogic
 		{
 			throw new DomainException(
 				ErrorCode.InvalidInput,
-				"Поле 'RentalId' должно быть корректным числом.");
+				"Поле 'RentalId' должно быть корректным числом");
 		}
 
 		var rental = FindOrThrow(
 			_repo.Rentals,
 			r => r.Id == rentalId,
-			"Аренда не найдена.");
+			"Аренда не найдена");
 
-		if (rental.Status is not (
-				RentalStatus.Reserved or
-				RentalStatus.Active))
+		if (rental.Status is not (RentalStatus.Reserved or RentalStatus.Active))
 		{
 			throw new DomainException(
 				ErrorCode.InvalidInput,
-				$"Возврат невозможен: аренда в статусе '{rental.Status}'.");
+				$"Возврат невозможен: аренда в статусе '{rental.Status}'");
 		}
 
 		rental.Status = RentalStatus.Completed;
 		rental.ActualReturnDate = DateTime.UtcNow;
-
-		var car = _repo.Cars.FirstOrDefault(c => c.Id == rental.CarId);
-
-		if (car is not null)
-		{
-			car.IsAvailable = true;
-		}
 
 		if (rental.PaymentId is int paymentId)
 		{
@@ -225,31 +198,28 @@ public class RentalBusinessLogic
 		return Ok(request, rental);
 	}
 
-	// ---------------------------------------------------------
-	// Вспомогательные методы
-	// ---------------------------------------------------------
-
 	private static T Deserialize<T>(Request request)
 	{
 		try
 		{
-			return request.Payload.Deserialize<T>()
-				   ?? throw new DomainException(
-					   ErrorCode.InvalidInput,
-					   "Пустое тело запроса.");
+			return request.Payload.Deserialize<T>() ??
+				throw new DomainException(ErrorCode.InvalidInput, "Пустое тело запроса");
 		}
 		catch (JsonException)
 		{
-			throw new DomainException(
-				ErrorCode.InvalidInput,
-				"Некорректный формат параметров запроса.");
+			throw new DomainException(ErrorCode.InvalidInput, "Некорректный формат параметров запроса");
 		}
 	}
 
-	private static TEntity FindOrThrow<TEntity>(
-		List<TEntity> source,
-		Func<TEntity, bool> predicate,
-		string notFoundMessage)
+	private bool HasConflictingRental(int carId, DateTime startDate, DateTime endDate)
+	{
+		return _repo.Rentals.Any(rental =>
+			rental.CarId == carId &&
+			rental.Status is RentalStatus.Reserved or RentalStatus.Active &&
+			startDate <= rental.EndDate && rental.StartDate < endDate);
+	}
+
+	private static TEntity FindOrThrow<TEntity>(List<TEntity> source, Func<TEntity, bool> predicate, string notFoundMessage)
 	{
 		return source.FirstOrDefault(predicate)
 			   ?? throw new DomainException(

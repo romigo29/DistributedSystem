@@ -2,15 +2,12 @@ namespace CarRentalSystem.Shared.Models;
 
 public enum RentalStatus
 {
-    Reserved,   // машина забронирована (CreateRental)
-    Active,     // клиент забрал машину
-    Completed,  // машина возвращена (ReturnCar)
-    Cancelled   // аренда отменена (CancelRental)
+    Reserved,      
+    Active,        
+    Completed,     
+    Cancelled      
 }
 
-/// <summary>
-/// Договор аренды автомобиля — связывает клиента, автомобиль и период аренды.
-/// </summary>
 public class Rental
 {
     public int Id { get; set; }

@@ -3,11 +3,6 @@ using CarRentalSystem.Shared.Protocol;
 
 namespace CarRentalSystem.Server;
 
-/// <summary>
-/// Принимает "сырую" строку от клиента, определяет операцию и
-/// делегирует выполнение бизнес-логике. Отвечает за обработку
-/// некорректных запросов (требование 8).
-/// </summary>
 public class RequestHandler
 {
     private readonly RentalBusinessLogic _businessLogic;
@@ -30,7 +25,7 @@ public class RequestHandler
             {
                 Success = false,
                 Error = ErrorCode.InvalidInput,
-                ErrorMessage = "Некорректный формат запроса (ожидался JSON)."
+                ErrorMessage = "Некорректный формат запроса (ожидался JSON)"
             };
         }
 
@@ -40,7 +35,7 @@ public class RequestHandler
             {
                 Success = false,
                 Error = ErrorCode.InvalidInput,
-                ErrorMessage = "Пустой запрос."
+                ErrorMessage = "Пустой запрос"
             };
         }
 
@@ -57,13 +52,12 @@ public class RequestHandler
                     RequestId = request.RequestId,
                     Success = false,
                     Error = ErrorCode.UnknownOperation,
-                    ErrorMessage = $"Операция '{request.Operation}' не поддерживается."
+                    ErrorMessage = $"Операция '{request.Operation}' не поддерживается"
                 }
             };
         }
         catch (DomainException ex)
         {
-            // Ожидаемые ошибки бизнес-логики: объект не найден / некорректные данные
             return new Response
             {
                 RequestId = request.RequestId,
@@ -74,7 +68,6 @@ public class RequestHandler
         }
         catch (Exception ex)
         {
-            // Требование 8: непредвиденная ошибка сервера
             return new Response
             {
                 RequestId = request.RequestId,

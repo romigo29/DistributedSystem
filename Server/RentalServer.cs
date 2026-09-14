@@ -6,11 +6,6 @@ using CarRentalSystem.Shared.Protocol;
 
 namespace CarRentalSystem.Server;
 
-/// <summary>
-/// Принимает TCP-подключения и читает/пишет JSON-сообщения по протоколу
-/// "одна строка = одно сообщение". Каждое подключение обслуживается
-/// в отдельной задаче, чтобы сервер мог работать с несколькими клиентами.
-/// </summary>
 public class RentalServer
 {
     private readonly int _port;
@@ -31,7 +26,7 @@ public class RentalServer
         while (true)
         {
             var tcpClient = await listener.AcceptTcpClientAsync();
-            Console.WriteLine("Клиент подключился.");
+            Console.WriteLine("Клиент подключился");
             _ = HandleClientAsync(tcpClient);
         }
     }
@@ -53,19 +48,18 @@ public class RentalServer
                 }
                 catch (IOException)
                 {
-                    // Требование 8: ошибка сетевого взаимодействия — клиент оборвал связь
                     break;
                 }
 
                 if (line is null)
-                    break; // клиент закрыл соединение
+                    break;    
 
                 var response = _requestHandler.Handle(line);
                 var responseJson = JsonSerializer.Serialize(response);
                 await writer.WriteLineAsync(responseJson);
             }
 
-            Console.WriteLine("Клиент отключился.");
+            Console.WriteLine("Клиент отключился");
         }
     }
 }
