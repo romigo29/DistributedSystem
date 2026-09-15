@@ -7,6 +7,12 @@ public class RequestHandler
 {
     private readonly RentalBusinessLogic _businessLogic;
 
+    public event Action<Request>? CreateRentalProcessingStarted
+    {
+        add => _businessLogic.CreateRentalProcessingStarted += value;
+        remove => _businessLogic.CreateRentalProcessingStarted -= value;
+    }
+
     public RequestHandler(RentalBusinessLogic businessLogic)
     {
         _businessLogic = businessLogic;

@@ -15,6 +15,11 @@ public class RentalBusinessLogic
 	public event Action<Rental>? RentalCreated;
 	public event Action<Rental>? RentalCancelled;
 	public event Action<Rental>? CarReturned;
+	/// <summary>
+	/// Сигнал для наблюдения за моментом, когда запрос на создание аренды
+	/// прошёл проверку и начал выполняться. Не изменяет бизнес-состояние.
+	/// </summary>
+	public event Action<Request>? CreateRentalProcessingStarted;
 
 	public RentalBusinessLogic(InMemoryRepository repo, TimeSpan? raceConditionDelay = null)
 	{
@@ -97,8 +102,9 @@ public class RentalBusinessLogic
 				"Автомобиль уже забронирован на выбранный период");
 		}
 
-		// ЛР №2: намеренная пауза после проверки, чтобы два клиента могли
-		// одновременно пройти проверку и создать конфликтующие аренды.
+		CreateRentalProcessingStarted?.Invoke(request);
+
+		//намеренная пауза
 		await Task.Delay(_raceConditionDelay);
 
 		var rental = new Rental

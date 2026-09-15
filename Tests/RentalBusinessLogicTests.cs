@@ -42,9 +42,9 @@ public class RentalBusinessLogicTests
         var handler = CreateHandler(repository);
 
         var firstResponse = SendCreateRental(
-            handler, "1", "1", "01.12.2026", "14.12.2026");
+            handler, "Client 1", "1", "1", "01.12.2026", "14.12.2026");
         var secondResponse = SendCreateRental(
-            handler, "1", "2", "15.12.2026", "20.12.2026");
+            handler, "Client 2", "1", "2", "15.12.2026", "20.12.2026");
 
         Assert.True(firstResponse.Success);
         Assert.True(secondResponse.Success);
@@ -58,9 +58,9 @@ public class RentalBusinessLogicTests
         var handler = CreateHandler(repository);
 
         var firstResponse = SendCreateRental(
-            handler, "1", "1", "01.12.2026", "14.12.2026");
+            handler, "Client 1", "1", "1", "01.12.2026", "14.12.2026");
         var secondResponse = SendCreateRental(
-            handler, "1", "2", "14.12.2026", "20.12.2026");
+            handler, "Client 2", "1", "2", "14.12.2026", "20.12.2026");
 
         Assert.True(firstResponse.Success);
         Assert.False(secondResponse.Success);
@@ -75,7 +75,7 @@ public class RentalBusinessLogicTests
         var handler = CreateHandler(CreateSeededRepository());
 
         var response = SendCreateRental(
-            handler, "1", "1", "2026-09-14", "2026-12-14");
+            handler, "Client 1", "1", "1", "2026-09-14", "2026-12-14");
 
         Assert.False(response.Success);
         Assert.Equal(ErrorCode.InvalidInput, response.Error);
@@ -83,40 +83,114 @@ public class RentalBusinessLogicTests
     }
 
     [Fact]
-    public async Task CreateRental_TwoClientsProcessRequestsInParallel()
+    public void CreateRental_OneClient_ProcessesRequestNormally()
     {
         var repository = CreateSeededRepository();
-        var handler = CreateHandler(repository, TimeSpan.FromMilliseconds(150));
-        var stopwatch = Stopwatch.StartNew();
+        var handler = CreateHandler(repository);
 
-        var first = SendCreateRentalAsync(
-            handler, "1", "1", "01.02.2027", "02.02.2027");
-        var second = SendCreateRentalAsync(
-            handler, "2", "2", "01.02.2027", "02.02.2027");
+        var response = SendCreateRental(
+            handler, "Client 1", "1", "1", "01.02.2027", "02.02.2027");
 
-        var responses = await Task.WhenAll(first, second);
-        stopwatch.Stop();
-
-        Assert.All(responses, response => Assert.True(response.Success));
-        Assert.True(stopwatch.Elapsed < TimeSpan.FromMilliseconds(260));
+        Assert.True(response.Success);
+        Assert.Single(repository.Rentals);
+        Assert.Single(repository.Payments);
     }
 
     [Fact]
-    public async Task CreateRental_TwoConcurrentBookingsForOneCar_ExposesRaceCondition()
+    public async Task CreateRental_TwoClients_ServerProcessesBothRequests()
     {
         var repository = CreateSeededRepository();
-        var handler = CreateHandler(repository, TimeSpan.FromMilliseconds(100));
+        var handler = CreateHandler(repository);
 
         var first = SendCreateRentalAsync(
-            handler, "1", "1", "01.03.2027", "03.03.2027");
+            handler, "Client 1", "1", "1", "01.02.2027", "02.02.2027");
         var second = SendCreateRentalAsync(
-            handler, "1", "2", "01.03.2027", "03.03.2027");
+            handler, "Client 2", "2", "2", "01.02.2027", "02.02.2027");
 
         var responses = await Task.WhenAll(first, second);
 
         Assert.All(responses, response => Assert.True(response.Success));
         Assert.Equal(2, repository.Rentals.Count);
+        Assert.Equal(2, repository.Payments.Count);
+        Assert.Contains(repository.Rentals, rental => rental.CarId == 1 && rental.CustomerId == 1);
+        Assert.Contains(repository.Rentals, rental => rental.CarId == 2 && rental.CustomerId == 2);
+    }
+
+    [Fact]
+    public async Task CreateRental_SecondClientStartsBeforeFirstClientFinishes()
+    {
+        var repository = CreateSeededRepository();
+        var delay = TimeSpan.FromSeconds(10);
+        var handler = CreateHandler(repository, delay);
+        var firstStarted = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopwatch = Stopwatch.StartNew();
+
+        handler.CreateRentalProcessingStarted += request =>
+        {
+            if (request.ClientId == "Client 1")
+            {
+                firstStarted.TrySetResult(stopwatch.Elapsed);
+            }
+            else if (request.ClientId == "Client 2")
+            {
+                secondStarted.TrySetResult(stopwatch.Elapsed);
+            }
+        };
+
+        var first = CompleteWithTimestampAsync(
+            SendCreateRentalAsync(handler, "Client 1", "1", "1", "01.03.2027", "03.03.2027"), stopwatch);
+        var firstStartedAt = await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+
+        var second = CompleteWithTimestampAsync(
+            SendCreateRentalAsync(handler, "Client 2", "2", "2", "01.03.2027", "03.03.2027"), stopwatch);
+        var secondStartedAt = await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+
+        var results = await Task.WhenAll(first, second);
+
+        Assert.All(results, result => Assert.True(result.Response.Success));
+        Assert.True(secondStartedAt > firstStartedAt);
+        Assert.True(secondStartedAt < results[0].CompletedAt,
+            "Client 2 должен начать обработку до завершения Client 1.");
+        Assert.True(results[0].CompletedAt - firstStartedAt >= delay - TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
+    public async Task CreateRental_OneAvailableCar_TwoConcurrentRequestsExposeRaceCondition()
+    {
+        var repository = CreateSeededRepository();
+        var handler = CreateHandler(repository, TimeSpan.FromMilliseconds(250));
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        handler.CreateRentalProcessingStarted += request =>
+        {
+            if (request.ClientId == "Client 1")
+            {
+                firstStarted.TrySetResult();
+            }
+            else if (request.ClientId == "Client 2")
+            {
+                secondStarted.TrySetResult();
+            }
+        };
+
+        var first = SendCreateRentalAsync(
+            handler, "Client 1", "1", "1", "01.04.2027", "03.04.2027");
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+
+        var second = SendCreateRentalAsync(
+            handler, "Client 2", "1", "2", "01.04.2027", "03.04.2027");
+        await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+
+        var responses = await Task.WhenAll(first, second);
+
+        Assert.All(responses, response => Assert.True(response.Success));
+        Assert.Equal(2, repository.Rentals.Count);
+        Assert.Equal(2, repository.Payments.Count);
         Assert.All(repository.Rentals, rental => Assert.Equal(1, rental.CarId));
+        Assert.All(repository.Rentals, rental => Assert.Equal(RentalStatus.Reserved, rental.Status));
+        Assert.True(repository.Cars.Single(car => car.Id == 1).IsAvailable);
     }
 
     [Fact]
@@ -184,6 +258,7 @@ public class RentalBusinessLogicTests
 
     private static Response SendCreateRental(
         RequestHandler handler,
+        string clientId,
         string carId,
         string customerId,
         string startDate,
@@ -191,6 +266,7 @@ public class RentalBusinessLogicTests
     {
         var request = new Request
         {
+            ClientId = clientId,
             Operation = OperationType.CreateRental,
             Payload = JsonSerializer.SerializeToElement(
                 new CreateRentalPayload(carId, customerId, startDate, endDate))
@@ -201,6 +277,7 @@ public class RentalBusinessLogicTests
 
     private static Task<Response> SendCreateRentalAsync(
         RequestHandler handler,
+        string clientId,
         string carId,
         string customerId,
         string startDate,
@@ -208,6 +285,7 @@ public class RentalBusinessLogicTests
     {
         var request = new Request
         {
+            ClientId = clientId,
             Operation = OperationType.CreateRental,
             Payload = JsonSerializer.SerializeToElement(
                 new CreateRentalPayload(carId, customerId, startDate, endDate))
@@ -215,6 +293,13 @@ public class RentalBusinessLogicTests
 
         return handler.HandleAsync(JsonSerializer.Serialize(request));
     }
+
+    private static async Task<TimedResponse> CompleteWithTimestampAsync(
+        Task<Response> responseTask,
+        Stopwatch stopwatch) =>
+        new(await responseTask, stopwatch.Elapsed);
+
+    private sealed record TimedResponse(Response Response, TimeSpan CompletedAt);
 
     private static int GetUnusedTcpPort()
     {

@@ -28,6 +28,7 @@ public class RentalServer
         {
             var tcpClient = await listener.AcceptTcpClientAsync();
             var connectionId = Interlocked.Increment(ref _lastConnectionId);
+            Console.WriteLine($"Client {connectionId}: подключился");
             _ = Task.Run(() => HandleClientAsync(tcpClient, connectionId));
         }
     }
@@ -62,7 +63,6 @@ public class RentalServer
                 {
                     connectionClientId = clientId;
                     clientIdentified = true;
-                    Console.WriteLine($"{connectionClientId}: подключился");
                 }
 
                 LogRequest(clientId, operation, "START");
