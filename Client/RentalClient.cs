@@ -13,11 +13,18 @@ public class RentalClient
     private StreamReader? _reader;
     private StreamWriter? _writer;
 
-    public RentalClient(string host, int port)
+    public RentalClient(string host, int port, string? customerId = null)
     {
         _host = host;
         _port = port;
+        CustomerId = customerId?.Trim() ?? string.Empty;
+        ClientId = string.IsNullOrWhiteSpace(CustomerId)
+            ? $"Client {Environment.ProcessId}"
+            : $"Client {CustomerId}";
     }
+
+    public string CustomerId { get; }
+    public string ClientId { get; }
 
     public async Task ConnectAsync()
     {
@@ -34,6 +41,7 @@ public class RentalClient
         if (_writer is null || _reader is null)
             throw new InvalidOperationException("Клиент не подключен к серверу");
 
+        request.ClientId = ClientId;
         var json = JsonSerializer.Serialize(request);
         await _writer.WriteLineAsync(json);
 

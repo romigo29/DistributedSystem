@@ -9,15 +9,17 @@ namespace CarRentalSystem.Server;
 public class RentalBusinessLogic
 {
 	private readonly InMemoryRepository _repo;
+	private readonly TimeSpan _raceConditionDelay;
 
 	public event Action<Car>? CarReserved;
 	public event Action<Rental>? RentalCreated;
 	public event Action<Rental>? RentalCancelled;
 	public event Action<Rental>? CarReturned;
 
-	public RentalBusinessLogic(InMemoryRepository repo)
+	public RentalBusinessLogic(InMemoryRepository repo, TimeSpan? raceConditionDelay = null)
 	{
 		_repo = repo;
+		_raceConditionDelay = raceConditionDelay ?? TimeSpan.FromSeconds(10);
 	}
 
 	public Response SearchCar(Request request)
@@ -36,7 +38,10 @@ public class RentalBusinessLogic
 		return Ok(request, results);
 	}
 
-	public Response CreateRental(Request request)
+	public Response CreateRental(Request request) =>
+		CreateRentalAsync(request).GetAwaiter().GetResult();
+
+	public async Task<Response> CreateRentalAsync(Request request)
 	{
 		var payload = Deserialize<CreateRentalPayload>(request);
 
@@ -78,7 +83,7 @@ public class RentalBusinessLogic
 				DateTimeStyles.None,
 				out var endDate)
 			||
-			endDate <= startDate)
+			endDate < startDate)
 		{
 			throw new DomainException(
 				ErrorCode.InvalidInput,
@@ -91,6 +96,10 @@ public class RentalBusinessLogic
 				ErrorCode.InvalidInput,
 				"Автомобиль уже забронирован на выбранный период");
 		}
+
+		// ЛР №2: намеренная пауза после проверки, чтобы два клиента могли
+		// одновременно пройти проверку и создать конфликтующие аренды.
+		await Task.Delay(_raceConditionDelay);
 
 		var rental = new Rental
 		{
@@ -106,7 +115,7 @@ public class RentalBusinessLogic
 			Status = RentalStatus.Reserved
 		};
 
-		var days = Math.Max(1, (endDate - startDate).Days);
+		var days = (endDate - startDate).Days + 1;
 
 		var payment = new Payment
 		{
@@ -216,7 +225,7 @@ public class RentalBusinessLogic
 		return _repo.Rentals.Any(rental =>
 			rental.CarId == carId &&
 			rental.Status is RentalStatus.Reserved or RentalStatus.Active &&
-			startDate <= rental.EndDate && rental.StartDate < endDate);
+			startDate <= rental.EndDate && rental.StartDate <= endDate);
 	}
 
 	private static TEntity FindOrThrow<TEntity>(List<TEntity> source, Func<TEntity, bool> predicate, string notFoundMessage)

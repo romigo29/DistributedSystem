@@ -4,13 +4,15 @@ internal class Program
 {
     private static async Task Main(string[] args)
     {
+        Console.Write("Id клиента (CustomerId): ");
+        var customerId = Console.ReadLine();
 
-        var client = new RentalClient(host: "127.0.0.1", port: 5000);
+        var client = new RentalClient(host: "127.0.0.1", port: 5000, customerId);
 
         try
         {
             await client.ConnectAsync();
-            Console.WriteLine("Подключение к серверу установлено\n");
+            Console.WriteLine($"{client.ClientId}: подключение к серверу установлено\n");
         }
         catch (Exception ex)
         {
@@ -86,16 +88,14 @@ internal class Program
         Console.Write("Id автомобиля (CarId): ");
         var carId = Console.ReadLine() ?? string.Empty;
 
-        Console.Write("Id клиента (CustomerId): ");
-        var customerId = Console.ReadLine() ?? string.Empty;
-
         Console.Write("Дата начала аренды (dd.MM.yyyy): ");
         var startDate = Console.ReadLine() ?? string.Empty;
 
         Console.Write("Дата окончания аренды (dd.MM.yyyy): ");
         var endDate = Console.ReadLine() ?? string.Empty;
 
-        var request = RequestBuilder.BuildCreateRentalRequest(carId, customerId, startDate, endDate);
+        var request = RequestBuilder.BuildCreateRentalRequest(
+            carId, client.CustomerId, startDate, endDate);
         var response = await client.SendAsync(request);
 
         ResponsePrinter.Print(response);

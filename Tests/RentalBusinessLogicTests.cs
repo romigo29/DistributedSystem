@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Diagnostics;
 using System.Text.Json;
 using CarRentalSystem.Client;
 using CarRentalSystem.Server;
@@ -41,9 +42,9 @@ public class RentalBusinessLogicTests
         var handler = CreateHandler(repository);
 
         var firstResponse = SendCreateRental(
-            handler, "1", "1", "01.12.2026", "01.01.2027");
+            handler, "1", "1", "01.12.2026", "14.12.2026");
         var secondResponse = SendCreateRental(
-            handler, "1", "2", "01.01.2027", "10.01.2027");
+            handler, "1", "2", "15.12.2026", "20.12.2026");
 
         Assert.True(firstResponse.Success);
         Assert.True(secondResponse.Success);
@@ -57,9 +58,9 @@ public class RentalBusinessLogicTests
         var handler = CreateHandler(repository);
 
         var firstResponse = SendCreateRental(
-            handler, "1", "1", "01.12.2026", "01.01.2027");
+            handler, "1", "1", "01.12.2026", "14.12.2026");
         var secondResponse = SendCreateRental(
-            handler, "1", "2", "20.12.2026", "10.01.2027");
+            handler, "1", "2", "14.12.2026", "20.12.2026");
 
         Assert.True(firstResponse.Success);
         Assert.False(secondResponse.Success);
@@ -79,6 +80,43 @@ public class RentalBusinessLogicTests
         Assert.False(response.Success);
         Assert.Equal(ErrorCode.InvalidInput, response.Error);
         Assert.Contains("диапазон дат", response.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task CreateRental_TwoClientsProcessRequestsInParallel()
+    {
+        var repository = CreateSeededRepository();
+        var handler = CreateHandler(repository, TimeSpan.FromMilliseconds(150));
+        var stopwatch = Stopwatch.StartNew();
+
+        var first = SendCreateRentalAsync(
+            handler, "1", "1", "01.02.2027", "02.02.2027");
+        var second = SendCreateRentalAsync(
+            handler, "2", "2", "01.02.2027", "02.02.2027");
+
+        var responses = await Task.WhenAll(first, second);
+        stopwatch.Stop();
+
+        Assert.All(responses, response => Assert.True(response.Success));
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromMilliseconds(260));
+    }
+
+    [Fact]
+    public async Task CreateRental_TwoConcurrentBookingsForOneCar_ExposesRaceCondition()
+    {
+        var repository = CreateSeededRepository();
+        var handler = CreateHandler(repository, TimeSpan.FromMilliseconds(100));
+
+        var first = SendCreateRentalAsync(
+            handler, "1", "1", "01.03.2027", "03.03.2027");
+        var second = SendCreateRentalAsync(
+            handler, "1", "2", "01.03.2027", "03.03.2027");
+
+        var responses = await Task.WhenAll(first, second);
+
+        Assert.All(responses, response => Assert.True(response.Success));
+        Assert.Equal(2, repository.Rentals.Count);
+        Assert.All(repository.Rentals, rental => Assert.Equal(1, rental.CarId));
     }
 
     [Fact]
@@ -139,8 +177,10 @@ public class RentalBusinessLogicTests
         return repository;
     }
 
-    private static RequestHandler CreateHandler(InMemoryRepository repository) =>
-        new(new RentalBusinessLogic(repository));
+    private static RequestHandler CreateHandler(
+        InMemoryRepository repository,
+        TimeSpan? raceConditionDelay = null) =>
+        new(new RentalBusinessLogic(repository, raceConditionDelay ?? TimeSpan.Zero));
 
     private static Response SendCreateRental(
         RequestHandler handler,
@@ -157,6 +197,23 @@ public class RentalBusinessLogicTests
         };
 
         return handler.Handle(JsonSerializer.Serialize(request));
+    }
+
+    private static Task<Response> SendCreateRentalAsync(
+        RequestHandler handler,
+        string carId,
+        string customerId,
+        string startDate,
+        string endDate)
+    {
+        var request = new Request
+        {
+            Operation = OperationType.CreateRental,
+            Payload = JsonSerializer.SerializeToElement(
+                new CreateRentalPayload(carId, customerId, startDate, endDate))
+        };
+
+        return handler.HandleAsync(JsonSerializer.Serialize(request));
     }
 
     private static int GetUnusedTcpPort()
