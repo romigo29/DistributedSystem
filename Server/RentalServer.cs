@@ -10,7 +10,6 @@ public class RentalServer
 {
     private readonly int _port;
     private readonly RequestHandler _requestHandler;
-    private int _lastConnectionId;
 
     public RentalServer(int port, RequestHandler requestHandler)
     {
@@ -27,20 +26,18 @@ public class RentalServer
         while (true)
         {
             var tcpClient = await listener.AcceptTcpClientAsync();
-            var connectionId = Interlocked.Increment(ref _lastConnectionId);
-            Console.WriteLine($"Client {connectionId}: подключился");
-            _ = Task.Run(() => HandleClientAsync(tcpClient, connectionId));
+            _ = Task.Run(() => HandleClientAsync(tcpClient));
         }
     }
 
-    private async Task HandleClientAsync(TcpClient tcpClient, int connectionId)
+    private async Task HandleClientAsync(TcpClient tcpClient)
     {
         using (tcpClient)
         {
             var stream = tcpClient.GetStream();
             using var reader = new StreamReader(stream, Encoding.UTF8);
             using var writer = new StreamWriter(stream, Encoding.UTF8) { AutoFlush = true };
-            var connectionClientId = $"Client {connectionId}";
+            var connectionClientId = "Неизвестный клиент";
             var clientIdentified = false;
 
             while (true)
@@ -58,11 +55,12 @@ public class RentalServer
                 if (line is null)
                     break;
 
-                var (clientId, operation) = DescribeRequest(line, connectionId);
+                var (clientId, operation) = DescribeRequest(line);
                 if (!clientIdentified)
                 {
                     connectionClientId = clientId;
                     clientIdentified = true;
+                    Console.WriteLine($"Клиент {clientId} подключился");
                 }
 
                 LogRequest(clientId, operation, "START");
@@ -91,29 +89,37 @@ public class RentalServer
         }
     }
 
-    private static (string ClientId, string Operation) DescribeRequest(string rawJson, int connectionId)
+    private static (string ClientId, string Operation) DescribeRequest(string rawJson)
     {
         try
         {
             var request = JsonSerializer.Deserialize<Request>(rawJson);
             if (request is null)
-                return ($"Client {connectionId}", "Некорректный запрос");
+                return ("Неизвестный клиент", "Некорректный запрос");
 
             var clientId = string.IsNullOrWhiteSpace(request.ClientId)
-                ? $"Client {connectionId}"
+                ? "Неизвестный клиент"
                 : request.ClientId;
-            return (clientId, request.Operation.ToString());
-        }
+			return (clientId, ToLogOperation(request.Operation));
+		}
         catch (JsonException)
         {
-            return ($"Client {connectionId}", "Некорректный запрос");
+            return ("Неизвестный клиент", "Некорректный запрос");
         }
     }
 
-    private static void LogRequest(string clientId, string operation, string phase)
-    {
-        Console.WriteLine(
-            $"[{DateTime.Now:HH:mm:ss.fff}] {clientId} -> {phase}; " +
-            $"операция: {operation}; поток: {Environment.CurrentManagedThreadId}");
-    }
+	private static void LogRequest(string clientId, string operation, string phase)
+	{
+		Console.WriteLine(
+			$"[{DateTime.Now:HH:mm:ss.fff}] Клиент {clientId} -> {phase} {operation}");
+	}
+
+	private static string ToLogOperation(OperationType operation) =>
+		operation switch
+		{
+			OperationType.Connect => "CONNECT",
+			OperationType.CreateRental => "Reserve",
+			OperationType.TimeRequest => "TIME_REQUEST",
+			_ => operation.ToString()
+		};
 }

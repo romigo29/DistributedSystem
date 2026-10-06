@@ -11,7 +11,7 @@ using Xunit;
 
 namespace CarRentalSystem.Tests;
 
-public class RentalBusinessLogicTests
+public class RentalBusinessLogicTests : IDisposable
 {
     [Fact]
     public void CreateRental_ForAvailableCar_CreatesRentalWithoutChangingCarAvailabilityFlag()
@@ -29,10 +29,10 @@ public class RentalBusinessLogicTests
 
         Assert.True(response.Success);
         Assert.Equal(ErrorCode.None, response.Error);
-        Assert.Single(repository.Rentals);
-        Assert.Single(repository.Payments);
-        Assert.True(repository.Cars.Single(car => car.Id == 1).IsAvailable);
-        Assert.Equal(RentalStatus.Reserved, repository.Rentals.Single().Status);
+        Assert.Single(repository.Read(db => db.GetRentals()));
+        Assert.Single(repository.Read(db => db.GetPayments()));
+        Assert.True(repository.Read(db => db.SearchCars(null)).Single(car => car.Id == 1).IsAvailable);
+        Assert.Equal(RentalStatus.Reserved, repository.Read(db => db.GetRentals()).Single().Status);
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public class RentalBusinessLogicTests
 
         Assert.True(firstResponse.Success);
         Assert.True(secondResponse.Success);
-        Assert.Equal(2, repository.Rentals.Count);
+        Assert.Equal(2, repository.Read(db => db.GetRentals()).Count);
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public class RentalBusinessLogicTests
         Assert.False(secondResponse.Success);
         Assert.Equal(ErrorCode.InvalidInput, secondResponse.Error);
         Assert.Contains("выбранный период", secondResponse.ErrorMessage);
-        Assert.Single(repository.Rentals);
+        Assert.Single(repository.Read(db => db.GetRentals()));
     }
 
     [Fact]
@@ -92,8 +92,8 @@ public class RentalBusinessLogicTests
             handler, "Client 1", "1", "1", "01.02.2027", "02.02.2027");
 
         Assert.True(response.Success);
-        Assert.Single(repository.Rentals);
-        Assert.Single(repository.Payments);
+        Assert.Single(repository.Read(db => db.GetRentals()));
+        Assert.Single(repository.Read(db => db.GetPayments()));
     }
 
     [Fact]
@@ -110,10 +110,10 @@ public class RentalBusinessLogicTests
         var responses = await Task.WhenAll(first, second);
 
         Assert.All(responses, response => Assert.True(response.Success));
-        Assert.Equal(2, repository.Rentals.Count);
-        Assert.Equal(2, repository.Payments.Count);
-        Assert.Contains(repository.Rentals, rental => rental.CarId == 1 && rental.CustomerId == 1);
-        Assert.Contains(repository.Rentals, rental => rental.CarId == 2 && rental.CustomerId == 2);
+        Assert.Equal(2, repository.Read(db => db.GetRentals()).Count);
+        Assert.Equal(2, repository.Read(db => db.GetPayments()).Count);
+        Assert.Contains(repository.Read(db => db.GetRentals()), rental => rental.CarId == 1 && rental.CustomerId == 1);
+        Assert.Contains(repository.Read(db => db.GetRentals()), rental => rental.CarId == 2 && rental.CustomerId == 2);
     }
 
     [Fact]
@@ -156,7 +156,7 @@ public class RentalBusinessLogicTests
     }
 
     [Fact]
-    public async Task CreateRental_OneAvailableCar_TwoConcurrentRequestsExposeRaceCondition()
+    public async Task CreateRental_OneAvailableCar_TwoConcurrentRequestsReserveOnlyOnce()
     {
         var repository = CreateSeededRepository();
         var handler = CreateHandler(repository, TimeSpan.FromMilliseconds(250));
@@ -185,12 +185,13 @@ public class RentalBusinessLogicTests
 
         var responses = await Task.WhenAll(first, second);
 
-        Assert.All(responses, response => Assert.True(response.Success));
-        Assert.Equal(2, repository.Rentals.Count);
-        Assert.Equal(2, repository.Payments.Count);
-        Assert.All(repository.Rentals, rental => Assert.Equal(1, rental.CarId));
-        Assert.All(repository.Rentals, rental => Assert.Equal(RentalStatus.Reserved, rental.Status));
-        Assert.True(repository.Cars.Single(car => car.Id == 1).IsAvailable);
+        Assert.Single(responses, response => response.Success);
+        Assert.Single(responses, response => !response.Success && response.Error == ErrorCode.InvalidInput);
+        Assert.Single(repository.Read(db => db.GetRentals()));
+        Assert.Single(repository.Read(db => db.GetPayments()));
+        Assert.All(repository.Read(db => db.GetRentals()), rental => Assert.Equal(1, rental.CarId));
+        Assert.All(repository.Read(db => db.GetRentals()), rental => Assert.Equal(RentalStatus.Reserved, rental.Status));
+        Assert.True(repository.Read(db => db.SearchCars(null)).Single(car => car.Id == 1).IsAvailable);
     }
 
     [Fact]
@@ -244,15 +245,22 @@ public class RentalBusinessLogicTests
         }
     }
 
-    private static InMemoryRepository CreateSeededRepository()
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "CarRentalTests", Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
     {
-        var repository = new InMemoryRepository();
-        repository.SeedTestData();
+        if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true);
+    }
+
+    private SqliteRentalRepository CreateSeededRepository()
+    {
+        var repository = new SqliteRentalRepository(Path.Combine(_directory, $"{Guid.NewGuid():N}.db"));
+        repository.Initialize();
         return repository;
     }
 
     private static RequestHandler CreateHandler(
-        InMemoryRepository repository,
+        SqliteRentalRepository repository,
         TimeSpan? raceConditionDelay = null) =>
         new(new RentalBusinessLogic(repository, raceConditionDelay ?? TimeSpan.Zero));
 

@@ -5,6 +5,15 @@ namespace CarRentalSystem.Client;
 
 public static class RequestBuilder
 {
+    public static Request BuildConnectRequest()
+    {
+        return new Request
+        {
+            Operation = OperationType.Connect,
+            Payload = JsonSerializer.SerializeToElement(new { })
+        };
+    }
+
     public static Request BuildSearchCarRequest(string? city)
     {
         var payload = JsonSerializer.SerializeToElement(
@@ -32,4 +41,13 @@ public static class RequestBuilder
         var payload = JsonSerializer.SerializeToElement(new ReturnCarPayload(rentalId));
         return new Request { Operation = OperationType.ReturnCar, Payload = payload };
     }
+
+	public static Request BuildTimeRequest()
+	{
+		return new Request
+		{
+			Operation = OperationType.TimeRequest,
+			Payload = JsonSerializer.SerializeToElement(new { })
+		};
+	}
 }

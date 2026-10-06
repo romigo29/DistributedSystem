@@ -7,3 +7,5 @@ public record CreateRentalPayload(string CarId, string CustomerId, string StartD
 public record CancelRentalPayload(string RentalId);
 
 public record ReturnCarPayload(string RentalId);
+
+public record TimeResponsePayload(DateTime ServerTimeUtc);

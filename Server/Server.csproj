@@ -9,7 +9,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.1" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.20" />
     <ProjectReference Include="..\Shared\Shared.csproj" />
+    <EmbeddedResource Include="Storage\schema.sql" />
+    <EmbeddedResource Include="Storage\seed.sql" />
   </ItemGroup>
 
 </Project>

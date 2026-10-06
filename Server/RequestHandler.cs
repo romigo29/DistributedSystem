@@ -52,6 +52,12 @@ public class RequestHandler
         {
             switch (request.Operation)
             {
+                case OperationType.Connect:
+                    return new Response
+                    {
+                        RequestId = request.RequestId,
+                        Success = true
+                    };
                 case OperationType.SearchCar:
                     return _businessLogic.SearchCar(request);
                 case OperationType.CreateRental:
@@ -60,7 +66,9 @@ public class RequestHandler
                     return _businessLogic.CancelRental(request);
                 case OperationType.ReturnCar:
                     return _businessLogic.ReturnCar(request);
-                default:
+				case OperationType.TimeRequest:
+					return await _businessLogic.GetServerTimeAsync(request);
+				default:
                     return new Response
                     {
                         RequestId = request.RequestId,
