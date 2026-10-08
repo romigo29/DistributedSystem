@@ -245,22 +245,14 @@ public class RentalBusinessLogicTests : IDisposable
         }
     }
 
-    private readonly string _directory = Path.Combine(Path.GetTempPath(), "CarRentalTests", Guid.NewGuid().ToString("N"));
+    private readonly PostgresTestDatabase _database = new();
 
-    public void Dispose()
-    {
-        if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true);
-    }
+    public void Dispose() => _database.Dispose();
 
-    private SqliteRentalRepository CreateSeededRepository()
-    {
-        var repository = new SqliteRentalRepository(Path.Combine(_directory, $"{Guid.NewGuid():N}.db"));
-        repository.Initialize();
-        return repository;
-    }
+    private PostgresRentalRepository CreateSeededRepository() => _database.Repository;
 
     private static RequestHandler CreateHandler(
-        SqliteRentalRepository repository,
+        PostgresRentalRepository repository,
         TimeSpan? raceConditionDelay = null) =>
         new(new RentalBusinessLogic(repository, raceConditionDelay ?? TimeSpan.Zero));
 

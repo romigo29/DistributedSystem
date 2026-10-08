@@ -1,11 +1,13 @@
 namespace CarRentalSystem.Client;
 
+using CarRentalSystem.Shared.Protocol;
+
 internal class Program
 {
-    private static async Task Main(string[] args)
-    {
-        Console.Write("Id клиента (CustomerId): ");
-        var customerId = Console.ReadLine();
+	private static async Task Main(string[] args)
+	{
+		Console.Write("Id клиента (CustomerId): ");
+		var customerId = Console.ReadLine();
 
 		var clockOffset = customerId?.Trim() switch
 		{
@@ -21,39 +23,39 @@ internal class Program
 			clockOffset);
 
 
-        try
-        {
-            await client.ConnectAsync();
-            Console.WriteLine($"{client.ClientId}: подключение к серверу установлено\n");
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Не удалось подключиться к серверу: {ex.Message}");
-            return;
-        }
+		try
+		{
+			await client.ConnectAsync();
+			Console.WriteLine($"{client.ClientId}: подключение к серверу установлено\n");
+		}
+		catch (Exception ex)
+		{
+			Console.WriteLine($"Не удалось подключиться к серверу: {ex.Message}");
+			return;
+		}
 
-        var running = true;
-        while (running)
-        {
-            PrintMenu();
-            var choice = Console.ReadLine();
+		var running = true;
+		while (running)
+		{
+			PrintMenu();
+			var choice = Console.ReadLine();
 
-            try
-            {
-                switch (choice)
-                {
-                    case "1":
-                        await HandleSearchCar(client);
-                        break;
-                    case "2":
-                        await HandleCreateRental(client);
-                        break;
-                    case "3":
-                        await HandleCancelRental(client);
-                        break;
-                    case "4":
-                        await HandleReturnCar(client);
-                        break;
+			try
+			{
+				switch (choice)
+				{
+					case "1":
+						await HandleSearchCar(client);
+						break;
+					case "2":
+						await HandleCreateRental(client);
+						break;
+					case "3":
+						await HandleCancelRental(client);
+						break;
+					case "4":
+						await HandleReturnCar(client);
+						break;
 					case "5":
 						ShowClientTime(client);
 						break;
@@ -61,88 +63,102 @@ internal class Program
 					case "6":
 						await SynchronizeTime(client);
 						break;
+					case "7":
+						await HandleCreateRental(client, RentalExperiment.WithoutTransaction);
+						break;
+					case "8":
+						await HandleCreateRental(client, RentalExperiment.Commit);
+						break;
+					case "9":
+						await HandleCreateRental(client, RentalExperiment.Rollback);
+						break;
 					case "0":
-                        running = false;
-                        break;
-                    default:
-                        Console.WriteLine("Неизвестный пункт меню, попробуйте снова");
-                        break;
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Ошибка при обращении к серверу: {ex.Message}");
-            }
+						running = false;
+						break;
+					default:
+						Console.WriteLine("Неизвестный пункт меню, попробуйте снова");
+						break;
+				}
+			}
+			catch (Exception ex)
+			{
+				Console.WriteLine($"Ошибка при обращении к серверу: {ex.Message}");
+			}
 
-            Console.WriteLine();
-        }
+			Console.WriteLine();
+		}
 
-        client.Disconnect();
-    }
+		client.Disconnect();
+	}
 
-    private static void PrintMenu()
-    {
-        Console.WriteLine("Выберите операцию:");
-        Console.WriteLine("1 - Поиск автомобилей");
-        Console.WriteLine("2 - Оформить аренду");
-        Console.WriteLine("3 - Отменить аренду");
-        Console.WriteLine("4 - Вернуть автомобиль");
+	private static void PrintMenu()
+	{
+		Console.WriteLine("Выберите операцию:");
+		Console.WriteLine("1 - Поиск автомобилей");
+		Console.WriteLine("2 - Оформить аренду");
+		Console.WriteLine("3 - Отменить аренду");
+		Console.WriteLine("4 - Вернуть автомобиль");
 		Console.WriteLine("5 - Показать локальное время");
 		Console.WriteLine("6 - Синхронизировать время с сервером");
+		Console.WriteLine("7 - Эксперимент: без транзакции, с ошибкой");
+		Console.WriteLine("8 - Эксперимент: транзакция, COMMIT");
+		Console.WriteLine("9 - Эксперимент: транзакция, ROLLBACK");
 		Console.WriteLine("0 - Выход");
-        Console.Write("> ");
-    }
+		Console.Write("> ");
+	}
 
-    private static async Task HandleSearchCar(RentalClient client)
-    {
-        Console.Write("Город (Enter — без фильтра): ");
-        var city = Console.ReadLine();
+	private static async Task HandleSearchCar(RentalClient client)
+	{
+		Console.Write("Город (Enter — без фильтра): ");
+		var city = Console.ReadLine();
 
-        var request = RequestBuilder.BuildSearchCarRequest(city);
-        var response = await client.SendAsync(request);
+		var request = RequestBuilder.BuildSearchCarRequest(city);
+		var response = await client.SendAsync(request);
 
-        ResponsePrinter.Print(response);
-    }
+		ResponsePrinter.Print(response);
+	}
 
-    private static async Task HandleCreateRental(RentalClient client)
-    {
-        Console.Write("Id автомобиля (CarId): ");
-        var carId = Console.ReadLine() ?? string.Empty;
+	private static async Task HandleCreateRental(
+		RentalClient client,
+		RentalExperiment experiment = RentalExperiment.None)
+	{
+		Console.Write("Id автомобиля (CarId): ");
+		var carId = Console.ReadLine() ?? string.Empty;
 
-        Console.Write("Дата начала аренды (dd.MM.yyyy): ");
-        var startDate = Console.ReadLine() ?? string.Empty;
+		Console.Write("Дата начала аренды (dd.MM.yyyy): ");
+		var startDate = Console.ReadLine() ?? string.Empty;
 
-        Console.Write("Дата окончания аренды (dd.MM.yyyy): ");
-        var endDate = Console.ReadLine() ?? string.Empty;
+		Console.Write("Дата окончания аренды (dd.MM.yyyy): ");
+		var endDate = Console.ReadLine() ?? string.Empty;
 
-        var request = RequestBuilder.BuildCreateRentalRequest(
-            carId, client.CustomerId, startDate, endDate);
-        var response = await client.SendAsync(request);
+		var request = RequestBuilder.BuildCreateRentalRequest(
+	carId, client.CustomerId, startDate, endDate, experiment);
+		var response = await client.SendAsync(request);
 
-        ResponsePrinter.Print(response);
-    }
+		ResponsePrinter.Print(response);
+	}
 
-    private static async Task HandleCancelRental(RentalClient client)
-    {
-        Console.Write("Id аренды (RentalId): ");
-        var rentalId = Console.ReadLine() ?? string.Empty;
+	private static async Task HandleCancelRental(RentalClient client)
+	{
+		Console.Write("Id аренды (RentalId): ");
+		var rentalId = Console.ReadLine() ?? string.Empty;
 
-        var request = RequestBuilder.BuildCancelRentalRequest(rentalId);
-        var response = await client.SendAsync(request);
+		var request = RequestBuilder.BuildCancelRentalRequest(rentalId);
+		var response = await client.SendAsync(request);
 
-        ResponsePrinter.Print(response);
-    }
+		ResponsePrinter.Print(response);
+	}
 
-    private static async Task HandleReturnCar(RentalClient client)
-    {
-        Console.Write("Id аренды (RentalId): ");
-        var rentalId = Console.ReadLine() ?? string.Empty;
+	private static async Task HandleReturnCar(RentalClient client)
+	{
+		Console.Write("Id аренды (RentalId): ");
+		var rentalId = Console.ReadLine() ?? string.Empty;
 
-        var request = RequestBuilder.BuildReturnCarRequest(rentalId);
-        var response = await client.SendAsync(request);
+		var request = RequestBuilder.BuildReturnCarRequest(rentalId);
+		var response = await client.SendAsync(request);
 
-        ResponsePrinter.Print(response);
-    }
+		ResponsePrinter.Print(response);
+	}
 
 	private static void ShowClientTime(RentalClient client)
 	{

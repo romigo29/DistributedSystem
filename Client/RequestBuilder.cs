@@ -22,15 +22,25 @@ public static class RequestBuilder
         return new Request { Operation = OperationType.SearchCar, Payload = payload };
     }
 
-    public static Request BuildCreateRentalRequest(string carId, string customerId, string startDate, string endDate)
-    {
-        var payload = JsonSerializer.SerializeToElement(
-            new CreateRentalPayload(carId, customerId, startDate, endDate));
+	public static Request BuildCreateRentalRequest(
+		string carId,
+		string customerId,
+		string startDate,
+		string endDate,
+		RentalExperiment experiment = RentalExperiment.None)
+	{
+		var payload = JsonSerializer.SerializeToElement(
+			new CreateRentalPayload(
+				carId, customerId, startDate, endDate, experiment));
 
-        return new Request { Operation = OperationType.CreateRental, Payload = payload };
-    }
+		return new Request
+		{
+			Operation = OperationType.CreateRental,
+			Payload = payload
+		};
+	}
 
-    public static Request BuildCancelRentalRequest(string rentalId)
+	public static Request BuildCancelRentalRequest(string rentalId)
     {
         var payload = JsonSerializer.SerializeToElement(new CancelRentalPayload(rentalId));
         return new Request { Operation = OperationType.CancelRental, Payload = payload };

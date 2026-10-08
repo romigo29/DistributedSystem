@@ -8,8 +8,11 @@ namespace CarRentalSystem.Server;
 
 public class RentalBusinessLogic
 {
-    private readonly SqliteRentalRepository _repo;
-    private readonly TimeSpan _raceConditionDelay;
+    private readonly PostgresRentalRepository _repo;
+
+	private readonly object _reservationLock = new();
+
+	private readonly TimeSpan _raceConditionDelay;
 
     public event Action<Car>? CarReserved;
     public event Action<Rental>? RentalCreated;
@@ -20,7 +23,7 @@ public class RentalBusinessLogic
 
     private readonly TimeSpan _timeResponseDelay;
 
-    public RentalBusinessLogic(SqliteRentalRepository repo, TimeSpan? raceConditionDelay = null, TimeSpan? timeResponseDelay = null)
+    public RentalBusinessLogic(PostgresRentalRepository repo, TimeSpan? raceConditionDelay = null, TimeSpan? timeResponseDelay = null)
     {
         _repo = repo;
         _raceConditionDelay = raceConditionDelay ?? TimeSpan.FromSeconds(10);
@@ -43,7 +46,18 @@ public class RentalBusinessLogic
     {
         var payload = Deserialize<CreateRentalPayload>(request);
 
-        if (!int.TryParse(payload.CarId, out var carId))
+		if (!Enum.IsDefined(typeof(RentalExperiment), payload.Experiment))
+			throw new DomainException(
+				ErrorCode.InvalidInput, "Неизвестный режим эксперимента");
+
+		var useTransaction =
+			payload.Experiment != RentalExperiment.WithoutTransaction;
+
+		var simulateFailure =
+			payload.Experiment is RentalExperiment.WithoutTransaction
+				or RentalExperiment.Rollback;
+
+		if (!int.TryParse(payload.CarId, out var carId))
         {
             throw new DomainException(
                 ErrorCode.InvalidInput,
@@ -81,50 +95,100 @@ public class RentalBusinessLogic
         CreateRentalProcessingStarted?.Invoke(request);
         await Task.Delay(_raceConditionDelay);
 
-        LogReservationStep(request, "TRANSACTION START");
-        (Car car, Rental rental) result;
-        try
-        {
-            result = _repo.Write(db =>
+		(Car car, Rental rental) result;
+
+		lock (_reservationLock)
+		{
+			LogReservationStep(request, "LOCK");
+
+            try
             {
-                var car = db.GetCar(carId)
-                    ?? throw new DomainException(ErrorCode.ObjectNotFound, "Автомобиль не найден.");
-                if (!db.CustomerExists(customerId))
-                    throw new DomainException(ErrorCode.ObjectNotFound, "Клиент не найден");
-                if (!car.IsAvailable)
-                    throw new DomainException(ErrorCode.InvalidInput, "Автомобиль недоступен для аренды");
-
-                var isAvailable = !db.HasConflictingRental(carId, startDate, endDate);
-                LogReservationStep(request, $"Available = {(isAvailable ? 1 : 0)}");
-                if (!isAvailable)
-                    throw new DomainException(ErrorCode.InvalidInput,
-                        "Автомобиль уже забронирован на выбранный период");
-
-                var rental = new Rental
+                (Car car, Rental rental) CreateRentalAndPayment(RentalDataSession db)
                 {
-                    CarId = carId, CustomerId = customerId, PickupLocationId = car.LocationId,
-                    StartDate = startDate, EndDate = endDate, Status = RentalStatus.Reserved
-                };
-                db.AddRental(rental);
-                var payment = new Payment
-                {
-                    RentalId = rental.Id,
-                    Amount = ((endDate - startDate).Days + 1) * car.PricePerDay,
-                    Status = PaymentStatus.Pending
-                };
-                db.AddPayment(payment);
-                rental.PaymentId = payment.Id;
-                return (car, rental);
-            });
-            LogReservationStep(request, "COMMIT / SUCCESS");
-        }
-        catch
-        {
-            LogReservationStep(request, "ROLLBACK / FAIL");
-            throw;
-        }
+                    LogReservationStep(request, $"Check resource: CarId={carId}");
 
-        CarReserved?.Invoke(result.car);
+                    var car = db.GetCar(carId)
+                        ?? throw new DomainException(
+                            ErrorCode.ObjectNotFound, "Автомобиль не найден.");
+
+                    if (!db.CustomerExists(customerId))
+                        throw new DomainException(
+                            ErrorCode.ObjectNotFound, "Клиент не найден");
+
+                    if (!car.IsAvailable)
+                        throw new DomainException(
+                            ErrorCode.InvalidInput, "Автомобиль недоступен для аренды");
+
+                    var isAvailable = !db.HasConflictingRental(
+                        carId, startDate, endDate);
+
+                    LogReservationStep(
+                        request, $"Available = {(isAvailable ? 1 : 0)}");
+
+                    if (!isAvailable)
+                        throw new DomainException(
+                            ErrorCode.InvalidInput,
+                            "Автомобиль уже забронирован на выбранный период");
+
+                    var rental = new Rental
+                    {
+                        CarId = carId,
+                        CustomerId = customerId,
+                        PickupLocationId = car.LocationId,
+                        StartDate = startDate,
+                        EndDate = endDate,
+                        Status = RentalStatus.Reserved
+                    };
+
+                    db.AddRental(rental);
+
+                    LogReservationStep(request, $"Аренда №{rental.Id} добавлена");
+
+                    if (simulateFailure)
+                    {
+                        LogReservationStep(request, "Искусственная ошибка перед созданием платежа");
+
+                        throw new InvalidOperationException(
+                            "Эксперимент: ошибка между созданием аренды и платежа");
+                    }
+
+                    var payment = new Payment
+                    {
+                        RentalId = rental.Id,
+                        Amount = ((endDate - startDate).Days + 1) * car.PricePerDay,
+                        Status = PaymentStatus.Pending
+                    };
+
+                    db.AddPayment(payment);
+                    rental.PaymentId = payment.Id;
+
+                    return (car, rental);
+                }
+
+                LogReservationStep(
+                    request,
+                    useTransaction ? "Режим: транзакция" : "Режим: без общей транзакции");
+
+				result = useTransaction
+	                    ? _repo.Write(CreateRentalAndPayment)
+	                    : _repo.WriteWithoutTransaction(CreateRentalAndPayment);
+
+				LogReservationStep(
+					request,
+					useTransaction ? "COMMIT / SUCCESS" : "SUCCESS");
+			}
+			catch
+			{
+				LogReservationStep(request, "FAIL");
+				throw;
+			}
+			finally
+			{
+				LogReservationStep(request, "UNLOCK");
+			}
+		}
+
+		CarReserved?.Invoke(result.car);
         RentalCreated?.Invoke(result.rental);
 
         return Ok(request, result.rental);
@@ -193,13 +257,13 @@ public class RentalBusinessLogic
         var serverTimeUtc = DateTime.UtcNow;
 
         Console.WriteLine(
-            $"[{DateTime.Now:HH:mm:ss.fff}] SERVER → TIME_CAPTURED; " +
+            $"[{DateTime.Now:HH:mm:ss.fff}] SERVER -> TIME_CAPTURED; " +
             $"Server time = {serverTimeUtc:HH:mm:ss.fff} UTC");
 
         await Task.Delay(_timeResponseDelay);
 
         Console.WriteLine(
-            $"[{DateTime.Now:HH:mm:ss.fff}] SERVER → TIME_RESPONSE; " +
+            $"[{DateTime.Now:HH:mm:ss.fff}] SERVER -> TIME_RESPONSE; " +
             $"Server time = {serverTimeUtc:HH:mm:ss.fff} UTC");
 
         return Ok(request, new TimeResponsePayload(serverTimeUtc));
@@ -228,13 +292,13 @@ public class RentalBusinessLogic
         };
     }
 
-    private static void LogReservationStep(Request request, string step)
-    {
-        var clientId = string.IsNullOrWhiteSpace(request.ClientId)
-            ? "Unknown client"
-            : request.ClientId;
+	private static void LogReservationStep(Request request, string step)
+	{
+		var clientId = string.IsNullOrWhiteSpace(request.ClientId)
+			? "Неизвестный"
+			: request.ClientId;
 
-        Console.WriteLine(
-            $"[{DateTime.Now:HH:mm:ss.fff}] {clientId} → {step}");
-    }
+		Console.WriteLine(
+			$"[{DateTime.Now:HH:mm:ss.fff}] Клиент {clientId} -> Reserve: {step}");
+	}
 }

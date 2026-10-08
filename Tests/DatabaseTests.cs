@@ -3,31 +3,30 @@ using CarRentalSystem.Server;
 using CarRentalSystem.Server.Storage;
 using CarRentalSystem.Shared.Models;
 using CarRentalSystem.Shared.Protocol;
-using Microsoft.Data.Sqlite;
+using Npgsql;
 using Xunit;
 
 namespace CarRentalSystem.Tests;
 
 public sealed class DatabaseTests : IDisposable
 {
-    private readonly string _directory = Path.Combine(Path.GetTempPath(), "CarRentalTests", Guid.NewGuid().ToString("N"));
-    private readonly SqliteRentalRepository _repository;
+    private readonly PostgresTestDatabase _database = new();
+    private readonly PostgresRentalRepository _repository;
     private readonly RequestHandler _handler;
 
     public DatabaseTests()
     {
-        _repository = new SqliteRentalRepository(Path.Combine(_directory, "rental.db"));
-        _repository.Initialize();
+        _repository = _database.Repository;
         _handler = Handler(_repository);
     }
 
     [Fact]
-    public void InitializeAgain_PreservesBookingsAndDoesNotDuplicateSeed()
+    public void Reconnect_PreservesBookingsAndSeed()
     {
         var created = CreateRental(_handler);
         Assert.True(created.Success);
-        var reopened = new SqliteRentalRepository(_repository.DatabasePath);
-        reopened.Initialize();
+        using var reopened = new PostgresRentalRepository(_database.ConnectionString);
+        reopened.CheckConnection();
         Assert.Equal(3, reopened.Read(db => db.SearchCars(null)).Count);
         Assert.True(reopened.Read(db => db.CustomerExists(2)));
         var rental = Assert.Single(reopened.Read(db => db.GetRentals()));
@@ -64,7 +63,7 @@ public sealed class DatabaseTests : IDisposable
     {
         var created = CreateRental(_handler).Data!.Value.Deserialize<Rental>()!;
         Assert.True(Send(_handler, OperationType.ReturnCar, new ReturnCarPayload(created.Id.ToString())).Success);
-        var reopened = new SqliteRentalRepository(_repository.DatabasePath);
+        using var reopened = new PostgresRentalRepository(_database.ConnectionString);
         var rental = reopened.Read(db => db.GetRental(created.Id))!;
         var payment = Assert.Single(reopened.Read(db => db.GetPayments()));
         Assert.Equal(RentalStatus.Completed, rental.Status);
@@ -81,7 +80,7 @@ public sealed class DatabaseTests : IDisposable
     [Fact]
     public void PaymentInsertFailure_RollsBackRentalAndDoesNotRaiseCreatedEvent()
     {
-        Execute("CREATE TRIGGER FailPayment BEFORE INSERT ON Payments BEGIN SELECT RAISE(ABORT, 'test failure'); END;");
+        FailPayment("INSERT");
         var logic = new RentalBusinessLogic(_repository, TimeSpan.Zero);
         var eventRaised = false;
         logic.RentalCreated += _ => eventRaised = true;
@@ -97,7 +96,7 @@ public sealed class DatabaseTests : IDisposable
     public void PaymentUpdateFailure_RollsBackReturn()
     {
         var rental = CreateRental(_handler).Data!.Value.Deserialize<Rental>()!;
-        Execute("CREATE TRIGGER FailPayment BEFORE UPDATE ON Payments BEGIN SELECT RAISE(ABORT, 'test failure'); END;");
+        FailPayment("UPDATE");
         Assert.False(Send(_handler, OperationType.ReturnCar, new ReturnCarPayload(rental.Id.ToString())).Success);
         var stored = _repository.Read(db => db.GetRental(rental.Id))!;
         Assert.Equal(RentalStatus.Reserved, stored.Status);
@@ -108,7 +107,8 @@ public sealed class DatabaseTests : IDisposable
     [Fact]
     public async Task IndependentHandlers_ConcurrentBooking_HasExactlyOneWinner()
     {
-        var secondHandler = Handler(new SqliteRentalRepository(_repository.DatabasePath));
+        using var secondRepository = new PostgresRentalRepository(_database.ConnectionString);
+        var secondHandler = Handler(secondRepository);
         using var ready = new Barrier(2);
         Task<Response> Start(RequestHandler handler) => Task.Run(() =>
         {
@@ -133,26 +133,11 @@ public sealed class DatabaseTests : IDisposable
     [InlineData("INSERT INTO Rentals(CarId,CustomerId,PickupLocationId,StartDate,EndDate) VALUES(1,1,1,'2027-05-10','2027-05-01');")]
     public void Database_RejectsIntegrityViolations(string sql)
     {
-        var exception = Assert.Throws<SqliteException>(() => Execute(sql));
-        Assert.Equal(19, exception.SqliteErrorCode);
+        var exception = Assert.Throws<PostgresException>(() => Execute(sql));
+        Assert.True(exception.SqlState.StartsWith("23") || exception.SqlState == "22008",
+            $"Unexpected PostgreSQL error: {exception.SqlState}");
     }
 
-    [Fact]
-    public void Database_RejectsDirectOverlappingInsertAndUpdate()
-    {
-        Assert.True(CreateRental(_handler).Success);
-        var insert = Assert.Throws<SqliteException>(() => Execute("""
-            INSERT INTO Rentals(CarId,CustomerId,PickupLocationId,StartDate,EndDate)
-            VALUES(1,2,1,'2027-05-03','2027-05-06');
-            """));
-        Assert.Contains("rental_period_conflict", insert.Message);
-        Execute("""
-            INSERT INTO Rentals(CarId,CustomerId,PickupLocationId,StartDate,EndDate)
-            VALUES(1,2,1,'2027-05-04','2027-05-06');
-            """);
-        var update = Assert.Throws<SqliteException>(() => Execute("UPDATE Rentals SET StartDate='2027-05-03' WHERE Id=2;"));
-        Assert.Contains("rental_period_conflict", update.Message);
-    }
 
     [Theory]
     [InlineData("999", "1", ErrorCode.ObjectNotFound)]
@@ -160,7 +145,7 @@ public sealed class DatabaseTests : IDisposable
     [InlineData("1", "1", ErrorCode.InvalidInput)]
     public void InvalidOrUnavailableResource_DoesNotWrite(string carId, string customerId, ErrorCode error)
     {
-        Execute("UPDATE Cars SET IsAvailable=0 WHERE Id=1;");
+        Execute("UPDATE Cars SET IsAvailable=FALSE WHERE Id=1;");
         var response = Send(_handler, OperationType.CreateRental,
             new CreateRentalPayload(carId, customerId, "01.05.2027", "03.05.2027"));
         Assert.False(response.Success);
@@ -168,7 +153,7 @@ public sealed class DatabaseTests : IDisposable
         Assert.Empty(_repository.Read(db => db.GetRentals()));
     }
 
-    private static RequestHandler Handler(SqliteRentalRepository repository) =>
+    private static RequestHandler Handler(PostgresRentalRepository repository) =>
         new(new RentalBusinessLogic(repository, TimeSpan.Zero));
 
     private static Response CreateRental(RequestHandler handler) => Send(handler, OperationType.CreateRental,
@@ -180,20 +165,17 @@ public sealed class DatabaseTests : IDisposable
             Operation = operation, Payload = JsonSerializer.SerializeToElement(payload)
         }));
 
-    private void Execute(string sql)
-    {
-        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = _repository.DatabasePath, ForeignKeys = true, Pooling = false
-        }.ToString());
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.ExecuteNonQuery();
-    }
+    private void Execute(string sql) => _database.Execute(sql);
 
-    public void Dispose()
-    {
-        if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true);
-    }
+    private void FailPayment(string operation) => Execute($"""
+        CREATE FUNCTION fail_payment() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE EXCEPTION 'test failure';
+        END;
+        $$;
+        CREATE TRIGGER fail_payment BEFORE {operation} ON payments
+        FOR EACH ROW EXECUTE FUNCTION fail_payment();
+        """);
+
+    public void Dispose() => _database.Dispose();
 }

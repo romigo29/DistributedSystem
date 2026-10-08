@@ -4,18 +4,24 @@ namespace CarRentalSystem.Server;
 
 internal class Program
 {
-    private static async Task Main(string[] args)
+    private static async Task Main()
     {
 
-        var databasePath = Environment.GetEnvironmentVariable("CAR_RENTAL_DB_PATH");
-        if (string.IsNullOrWhiteSpace(databasePath))
-            databasePath = Path.Combine(AppContext.BaseDirectory, "data", "car-rental.db");
-        var repository = new SqliteRentalRepository(databasePath);
-        repository.Initialize();
-        Console.WriteLine($"База данных SQLite: {repository.DatabasePath}");
-        if (args.Contains("--init-db")) return;
+        var connectionString = PostgresRentalRepository.DefaultConnectionString;
+        using var repository = new PostgresRentalRepository(connectionString);
+        try
+        {
+            repository.CheckConnection();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Не удалось подключиться к PostgreSQL: {ex.Message}");
+            return;
+        }
 
-        var businessLogic = new RentalBusinessLogic(repository, timeResponseDelay: TimeSpan.FromMilliseconds(500));
+        Console.WriteLine("Подключение к PostgreSQL установлено");
+
+		var businessLogic = new RentalBusinessLogic(repository, timeResponseDelay: TimeSpan.FromMilliseconds(500));
         var requestHandler = new RequestHandler(businessLogic);
 
         var server = new RentalServer(port: 5000, requestHandler);
