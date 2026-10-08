@@ -68,7 +68,13 @@ public class RentalServer
                 try
                 {
                     response = await _requestHandler.HandleAsync(line);
-                }
+					LogRequest(
+	                    clientId,
+	                    operation,
+	                    response.Success
+		                    ? "SUCCESS"
+		                    : $"FAIL [{response.Error}]: {response.ErrorMessage}");
+				}
                 finally
                 {
                     LogRequest(clientId, operation, "END");

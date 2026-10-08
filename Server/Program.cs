@@ -46,6 +46,14 @@ internal class Program
 			Console.WriteLine($"[СОБЫТИЕ] Автомобиль по аренде №{rental.Id} возвращён");
 		};
 
-		await server.StartAsync();
-    }
+		try
+		{
+			await server.StartAsync();
+		}
+		catch (System.Net.Sockets.SocketException ex)
+		{
+			Console.WriteLine(
+				$"Ошибка TCP-сервера: {ex.Message}");
+		}
+	}
 }

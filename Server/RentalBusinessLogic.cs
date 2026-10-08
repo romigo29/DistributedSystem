@@ -271,7 +271,10 @@ public class RentalBusinessLogic
 
     private static T Deserialize<T>(Request request)
     {
-        try
+		if (request.Payload.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+			throw new DomainException(
+				ErrorCode.InvalidInput, "Не указано тело запроса");
+		try
         {
             return request.Payload.Deserialize<T>() ??
                 throw new DomainException(ErrorCode.InvalidInput, "Пустое тело запроса");
