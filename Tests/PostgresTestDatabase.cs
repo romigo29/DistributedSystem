@@ -14,7 +14,7 @@ public sealed class PostgresTestDatabase : IDisposable
     {
         var settings = new NpgsqlConnectionStringBuilder(
             Environment.GetEnvironmentVariable("CAR_RENTAL_TEST_CONNECTION_STRING")
-                ?? PostgresRentalRepository.DefaultConnectionString);
+                ?? StorageConnectionStrings.Primary);
         settings.Database = "car_rental_tests";
         settings.SearchPath = _schema;
         settings.Pooling = false;

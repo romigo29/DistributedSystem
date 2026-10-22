@@ -4,16 +4,17 @@ namespace CarRentalSystem.Shared.Protocol;
 
 public enum ErrorCode
 {
-    None,
-    UnknownOperation,
-    ObjectNotFound,
-    InvalidInput,
-    InternalError
+	None,
+	UnknownOperation,
+	ObjectNotFound,
+	InvalidInput,
+	StorageUnavailable,
+	ReplicationFailed,
+	SynchronizationFailed,
+	InconsistentData,
+	InternalError
 }
 
-/// <summary>
-/// Единый формат ответа сервер -> клиент.
-/// </summary>
 public class Response
 {
     public Guid RequestId { get; set; }

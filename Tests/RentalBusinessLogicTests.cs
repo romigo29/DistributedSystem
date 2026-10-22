@@ -14,6 +14,39 @@ namespace CarRentalSystem.Tests;
 public class RentalBusinessLogicTests : IDisposable
 {
     [Fact]
+    public void ReplaceReplicationSnapshot_RestoresDataAndIdentitySequences()
+    {
+        var repository = CreateSeededRepository();
+        var initialSnapshot = repository.Read(
+            db => db.ExportReplicationSnapshot());
+        var handler = CreateHandler(repository);
+
+        var firstResponse = SendCreateRental(
+            handler, "Client 1", "1", "1", "01.01.2027", "02.01.2027");
+
+        Assert.True(firstResponse.Success);
+        Assert.Single(repository.Read(db => db.GetRentals()));
+
+        repository.Write(db =>
+        {
+            db.ReplaceReplicationSnapshot(initialSnapshot);
+            return true;
+        });
+
+        Assert.Empty(repository.Read(db => db.GetRentals()));
+        Assert.Empty(repository.Read(db => db.GetPayments()));
+        Assert.Equal(3, repository.Read(db => db.SearchCars(null)).Count);
+
+        var secondResponse = SendCreateRental(
+            handler, "Client 1", "1", "1", "01.01.2027", "02.01.2027");
+        var restoredRental = secondResponse.Data!.Value.Deserialize<Rental>();
+
+        Assert.True(secondResponse.Success);
+        Assert.NotNull(restoredRental);
+        Assert.Equal(1, restoredRental.Id);
+    }
+
+    [Fact]
     public void CreateRental_ForAvailableCar_CreatesRentalWithoutChangingCarAvailabilityFlag()
     {
         var repository = CreateSeededRepository();
@@ -254,7 +287,9 @@ public class RentalBusinessLogicTests : IDisposable
     private static RequestHandler CreateHandler(
         PostgresRentalRepository repository,
         TimeSpan? raceConditionDelay = null) =>
-        new(new RentalBusinessLogic(repository, raceConditionDelay ?? TimeSpan.Zero));
+        new(new RentalBusinessLogic(
+            new ReplicatedRentalStorage(repository),
+            raceConditionDelay ?? TimeSpan.Zero));
 
     private static Response SendCreateRental(
         RequestHandler handler,

@@ -5,12 +5,12 @@ using NpgsqlTypes;
 
 namespace CarRentalSystem.Server.Storage;
 
-public sealed class RentalDataSession
+public sealed partial class RentalDataSession
 {
     private readonly NpgsqlConnection _connection;
     private readonly NpgsqlTransaction? _transaction;
 
-    internal RentalDataSession(NpgsqlConnection connection, NpgsqlTransaction? transaction = null)
+	internal RentalDataSession(NpgsqlConnection connection, NpgsqlTransaction? transaction = null)
     {
         _connection = connection;
         _transaction = transaction;
@@ -185,4 +185,5 @@ public sealed class RentalDataSession
             throw new ArgumentException("Денежная сумма должна содержать не более двух знаков после запятой.");
         return checked((long)cents);
     }
+
 }

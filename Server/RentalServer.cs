@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using CarRentalSystem.Server.Infrastructure;
 using CarRentalSystem.Shared.Protocol;
 
 namespace CarRentalSystem.Server;
@@ -21,7 +22,8 @@ public class RentalServer
     {
         var listener = new TcpListener(IPAddress.Any, _port);
         listener.Start();
-        Console.WriteLine($"Сервер запущен, ожидание подключений на порту {_port}...");
+        ServerLog.Write(
+            $"Сервер запущен, ожидание подключений на порту {_port}...");
 
         while (true)
         {
@@ -60,7 +62,7 @@ public class RentalServer
                 {
                     connectionClientId = clientId;
                     clientIdentified = true;
-                    Console.WriteLine($"Клиент {clientId} подключился");
+                    ServerLog.Write($"Клиент {clientId} подключился");
                 }
 
                 LogRequest(clientId, operation, "START");
@@ -91,7 +93,7 @@ public class RentalServer
                 }
             }
 
-            Console.WriteLine($"{connectionClientId}: отключился");
+            ServerLog.Write($"{connectionClientId}: отключился");
         }
     }
 
@@ -116,8 +118,7 @@ public class RentalServer
 
 	private static void LogRequest(string clientId, string operation, string phase)
 	{
-		Console.WriteLine(
-			$"[{DateTime.Now:HH:mm:ss.fff}] Клиент {clientId} -> {phase} {operation}");
+		ServerLog.Write($"Клиент {clientId} -> {phase} {operation}");
 	}
 
 	private static string ToLogOperation(OperationType operation) =>

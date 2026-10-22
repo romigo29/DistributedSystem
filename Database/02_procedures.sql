@@ -74,3 +74,86 @@ BEGIN
     END IF;
 END;
 $$;
+
+CREATE OR REPLACE PROCEDURE clear_replication_data()
+LANGUAGE plpgsql AS $$
+BEGIN
+    TRUNCATE TABLE payments, rentals, cars RESTART IDENTITY;
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE restore_replication_car(
+    p_id INTEGER,
+    p_make TEXT,
+    p_model TEXT,
+    p_year INTEGER,
+    p_license_plate TEXT,
+    p_price_per_day_cents BIGINT,
+    p_location INTEGER,
+    p_is_available BOOLEAN)
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO cars (
+        id, make, model, year, licenseplate,
+        priceperdaycents, locationid, isavailable)
+    VALUES (
+        p_id, p_make, p_model, p_year, p_license_plate,
+        p_price_per_day_cents, p_location, p_is_available);
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE restore_replication_rental(
+    p_id INTEGER,
+    p_car INTEGER,
+    p_customer INTEGER,
+    p_pickup_location INTEGER,
+    p_return_location INTEGER,
+    p_start_date DATE,
+    p_end_date DATE,
+    p_actual_return_date TIMESTAMPTZ,
+    p_status INTEGER)
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO rentals (
+        id, carid, customerid, pickuplocationid,
+        returnlocationid, startdate, enddate,
+        actualreturndate, status)
+    VALUES (
+        p_id, p_car, p_customer, p_pickup_location,
+        p_return_location, p_start_date, p_end_date,
+        p_actual_return_date, p_status);
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE restore_replication_payment(
+    p_id INTEGER,
+    p_rental INTEGER,
+    p_amount_cents BIGINT,
+    p_status INTEGER,
+    p_paid_at TIMESTAMPTZ)
+LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO payments (id, rentalid, amountcents, status, paidat)
+    VALUES (p_id, p_rental, p_amount_cents, p_status, p_paid_at);
+END;
+$$;
+
+CREATE OR REPLACE PROCEDURE reset_replication_sequences()
+LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM setval(
+        pg_get_serial_sequence('cars', 'id'),
+        COALESCE((SELECT MAX(id) FROM cars), 1),
+        EXISTS(SELECT 1 FROM cars));
+
+    PERFORM setval(
+        pg_get_serial_sequence('rentals', 'id'),
+        COALESCE((SELECT MAX(id) FROM rentals), 1),
+        EXISTS(SELECT 1 FROM rentals));
+
+    PERFORM setval(
+        pg_get_serial_sequence('payments', 'id'),
+        COALESCE((SELECT MAX(id) FROM payments), 1),
+        EXISTS(SELECT 1 FROM payments));
+END;
+$$;
