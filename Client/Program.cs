@@ -63,15 +63,6 @@ internal class Program
 					case "6":
 						await SynchronizeTime(client);
 						break;
-					case "7":
-						await HandleCreateRental(client, RentalExperiment.WithoutTransaction);
-						break;
-					case "8":
-						await HandleCreateRental(client, RentalExperiment.Commit);
-						break;
-					case "9":
-						await HandleCreateRental(client, RentalExperiment.Rollback);
-						break;
 					case "0":
 						running = false;
 						break;
@@ -100,9 +91,6 @@ internal class Program
 		Console.WriteLine("4 - Вернуть автомобиль");
 		Console.WriteLine("5 - Показать локальное время");
 		Console.WriteLine("6 - Синхронизировать время с сервером");
-		Console.WriteLine("7 - Эксперимент: без транзакции, с ошибкой");
-		Console.WriteLine("8 - Эксперимент: транзакция, COMMIT");
-		Console.WriteLine("9 - Эксперимент: транзакция, ROLLBACK");
 		Console.WriteLine("0 - Выход");
 		Console.Write("> ");
 	}
@@ -118,9 +106,7 @@ internal class Program
 		ResponsePrinter.Print(response);
 	}
 
-	private static async Task HandleCreateRental(
-		RentalClient client,
-		RentalExperiment experiment = RentalExperiment.None)
+	private static async Task HandleCreateRental(RentalClient client)
 	{
 		Console.Write("Id автомобиля (CarId): ");
 		var carId = Console.ReadLine() ?? string.Empty;
@@ -131,8 +117,7 @@ internal class Program
 		Console.Write("Дата окончания аренды (dd.MM.yyyy): ");
 		var endDate = Console.ReadLine() ?? string.Empty;
 
-		var request = RequestBuilder.BuildCreateRentalRequest(
-	carId, client.CustomerId, startDate, endDate, experiment);
+		var request = RequestBuilder.BuildCreateRentalRequest(carId, client.CustomerId, startDate, endDate);
 		var response = await client.SendAsync(request);
 
 		ResponsePrinter.Print(response);

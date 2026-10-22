@@ -1,7 +1,7 @@
 name: car-rental-lab
 
 services:
-  postgres:
+  primary:
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: car_rental
@@ -10,7 +10,24 @@ services:
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - primary_data:/var/lib/postgresql/data
+      - ./Database:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rental -d car_rental"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      
+  replica:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: car_rental
+      POSTGRES_USER: rental
+      POSTGRES_PASSWORD: rental_local_password
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - replica_data:/var/lib/postgresql/data
       - ./Database:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U rental -d car_rental"]
@@ -19,4 +36,5 @@ services:
       retries: 30
 
 volumes:
-  postgres_data:
+  primary_data:
+  replica_data:

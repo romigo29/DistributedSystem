@@ -1,30 +1,42 @@
 using CarRentalSystem.Server.Storage;
+using System.Text.Json;
 
 namespace CarRentalSystem.Server;
 
 internal class Program
 {
-    private static async Task Main()
-    {
+	private static async Task Main()
+	{
 
-        var connectionString = PostgresRentalRepository.DefaultConnectionString;
-        using var repository = new PostgresRentalRepository(connectionString);
-        try
-        {
-            repository.CheckConnection();
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Не удалось подключиться к PostgreSQL: {ex.Message}");
-            return;
-        }
+		var connectionString = PostgresRentalRepository.DefaultConnectionString;
+		var replicaConnectionString = PostgresRentalRepository.replicaConnectionString;
 
-        Console.WriteLine("Подключение к PostgreSQL установлено");
+		using var primary = new PostgresRentalRepository(connectionString);
+		using var replica = new PostgresRentalRepository(replicaConnectionString);
 
-		var businessLogic = new RentalBusinessLogic(repository, timeResponseDelay: TimeSpan.FromMilliseconds(500));
-        var requestHandler = new RequestHandler(businessLogic);
+		var primaryAvailable = CheckStorage("Primary", primary);
+		var replicaAvailable = CheckStorage("Replica", replica);
 
-        var server = new RentalServer(port: 5000, requestHandler);
+		if (!primaryAvailable || !replicaAvailable)
+		{
+			Console.WriteLine("Запуск невозможен: один из экземпляров недоступен.");
+			return;
+		}
+
+		if (!HaveSameData(primary, replica))
+		{
+			Console.WriteLine("Начальное состояние: Primary != Replica");
+			return;
+		}
+
+		Console.WriteLine("Начальное состояние: Primary = Replica");
+		Console.WriteLine("Подключение к PostgreSQL установлено");
+
+		var businessLogic = new RentalBusinessLogic(primary, timeResponseDelay: TimeSpan.FromMilliseconds(500), replica: replica);
+
+		var requestHandler = new RequestHandler(businessLogic);
+
+		var server = new RentalServer(port: 5000, requestHandler);
 
 		businessLogic.CarReserved += car =>
 		{
@@ -55,5 +67,41 @@ internal class Program
 			Console.WriteLine(
 				$"Ошибка TCP-сервера: {ex.Message}");
 		}
+
+
+	}
+
+	private static bool CheckStorage(string name, PostgresRentalRepository repository)
+	{
+		try
+		{
+			repository.CheckConnection();
+			Console.WriteLine(
+				$"[{DateTime.Now:HH:mm:ss.fff}] {name} -> AVAILABLE");
+
+			return true;
+		}
+		catch (Exception ex)
+		{
+			Console.WriteLine(
+				$"[{DateTime.Now:HH:mm:ss.fff}] {name} -> UNAVAILABLE: {ex.Message}");
+
+			return false;
+		}
+	}
+
+	private static bool HaveSameData(PostgresRentalRepository primary, PostgresRentalRepository replica)
+	{
+		return CreateSnapshot(primary) == CreateSnapshot(replica);
+	}
+
+	private static string CreateSnapshot(PostgresRentalRepository repository)
+	{
+		return JsonSerializer.Serialize(repository.Read(db => new
+		{
+			Cars = db.SearchCars(null),
+			Rentals = db.GetRentals(),
+			Payments = db.GetPayments()
+		}));
 	}
 }

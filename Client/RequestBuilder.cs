@@ -26,12 +26,11 @@ public static class RequestBuilder
 		string carId,
 		string customerId,
 		string startDate,
-		string endDate,
-		RentalExperiment experiment = RentalExperiment.None)
+		string endDate)
 	{
 		var payload = JsonSerializer.SerializeToElement(
 			new CreateRentalPayload(
-				carId, customerId, startDate, endDate, experiment));
+				carId, customerId, startDate, endDate));
 
 		return new Request
 		{

@@ -53,7 +53,6 @@ public sealed class PostgresTestDatabase : IDisposable
     public void Dispose()
     {
         Repository.Dispose();
-
         Execute($"DROP SCHEMA IF EXISTS {_schema} CASCADE");
     }
 }

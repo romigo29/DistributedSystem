@@ -7,6 +7,16 @@ public sealed class PostgresRentalRepository : IDisposable
 	public const string DefaultConnectionString =
 		"Host=127.0.0.1;Port=5432;Database=car_rental;Username=rental;Password=rental_local_password";
 
+	public const string replicaConnectionString = 
+		"Host=127.0.0.1;Port=5433;Database=car_rental;Username=rental;Password=rental_local_password";
+
+	public enum StorageState
+	{
+		Available,
+		Unavailable
+	}
+
+
 	private readonly NpgsqlDataSource _dataSource;
 
 	public PostgresRentalRepository(string connectionString)
@@ -36,24 +46,28 @@ public sealed class PostgresRentalRepository : IDisposable
 		{
 			var result = operation(new RentalDataSession(connection, transaction));
 			transaction.Commit();
-			Console.WriteLine(
-	$"[{DateTime.Now:HH:mm:ss.fff}] БД -> COMMIT: изменения сохранены");
+			Console.WriteLine($"[{DateTime.Now:HH:mm:ss.fff}] БД -> COMMIT: изменения сохранены");
 			return result;
 		}
 		catch
 		{
 			transaction.Rollback();
-			Console.WriteLine(
-	$"[{DateTime.Now:HH:mm:ss.fff}] БД -> ROLLBACK: " +
-	"ранее сохранённые изменения не отменяются");
+			Console.WriteLine($"[{DateTime.Now:HH:mm:ss.fff}] БД -> ROLLBACK: откат изменений");
 			throw;
 		}
 	}
 
-	public T WriteWithoutTransaction<T>(Func<RentalDataSession, T> operation)
+	public StorageState GetState()
 	{
-		using var connection = _dataSource.OpenConnection();
-		return operation(new RentalDataSession(connection));
+		try
+		{
+			CheckConnection();
+			return StorageState.Available;
+		}
+		catch
+		{
+			return StorageState.Unavailable;
+		}
 	}
 
 	public void Dispose() => _dataSource.Dispose();

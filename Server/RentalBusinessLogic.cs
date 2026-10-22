@@ -3,12 +3,15 @@ using System.Text.Json;
 using CarRentalSystem.Server.Storage;
 using CarRentalSystem.Shared.Models;
 using CarRentalSystem.Shared.Protocol;
+using static CarRentalSystem.Server.Storage.PostgresRentalRepository;
 
 namespace CarRentalSystem.Server;
 
 public class RentalBusinessLogic
 {
-    private readonly PostgresRentalRepository _repo;
+	private readonly PostgresRentalRepository _primary;
+	private readonly PostgresRentalRepository? _replica;
+	private readonly object _replicationLock = new();
 
 	private readonly object _reservationLock = new();
 
@@ -23,39 +26,37 @@ public class RentalBusinessLogic
 
     private readonly TimeSpan _timeResponseDelay;
 
-    public RentalBusinessLogic(PostgresRentalRepository repo, TimeSpan? raceConditionDelay = null, TimeSpan? timeResponseDelay = null)
-    {
-        _repo = repo;
-        _raceConditionDelay = raceConditionDelay ?? TimeSpan.FromSeconds(10);
-        _timeResponseDelay = timeResponseDelay ?? TimeSpan.Zero;
-    }
+	public RentalBusinessLogic(
+	  PostgresRentalRepository primary,
+	  TimeSpan? raceConditionDelay = null,
+	  TimeSpan? timeResponseDelay = null,
+	  PostgresRentalRepository? replica = null)
+	{
+		_primary = primary;
+		_replica = replica;
+		_raceConditionDelay =
+			raceConditionDelay ?? TimeSpan.FromSeconds(10);
+		_timeResponseDelay =
+			timeResponseDelay ?? TimeSpan.Zero;
+	}
 
-    public Response SearchCar(Request request)
-    {
-        var payload = Deserialize<SearchCarPayload>(request);
+	public Response SearchCar(Request request)
+	{
+		var payload = Deserialize<SearchCarPayload>(request);
 
-        var results = _repo.Read(db => db.SearchCars(payload.City));
+		var repository = GetAvailableRepository(request);
 
-        return Ok(request, results);
-    }
+		var results = repository.Read(
+			db => db.SearchCars(payload.City));
 
-    public Response CreateRental(Request request) =>
-        CreateRentalAsync(request).GetAwaiter().GetResult();
+		Log("Request -> SUCCESS");
 
-    public async Task<Response> CreateRentalAsync(Request request)
+		return Ok(request, results);
+	}
+
+	public async Task<Response> CreateRentalAsync(Request request)
     {
         var payload = Deserialize<CreateRentalPayload>(request);
-
-		if (!Enum.IsDefined(typeof(RentalExperiment), payload.Experiment))
-			throw new DomainException(
-				ErrorCode.InvalidInput, "Неизвестный режим эксперимента");
-
-		var useTransaction =
-			payload.Experiment != RentalExperiment.WithoutTransaction;
-
-		var simulateFailure =
-			payload.Experiment is RentalExperiment.WithoutTransaction
-				or RentalExperiment.Rollback;
 
 		if (!int.TryParse(payload.CarId, out var carId))
         {
@@ -71,7 +72,7 @@ public class RentalBusinessLogic
                 "Поле 'CustomerId' должно быть корректным числом");
         }
 
-        if (!DateTime.TryParseExact(
+		if (!DateTime.TryParseExact(
                 payload.StartDate,
                 "dd.MM.yyyy",
                 CultureInfo.InvariantCulture,
@@ -144,14 +145,6 @@ public class RentalBusinessLogic
 
                     LogReservationStep(request, $"Аренда №{rental.Id} добавлена");
 
-                    if (simulateFailure)
-                    {
-                        LogReservationStep(request, "Искусственная ошибка перед созданием платежа");
-
-                        throw new InvalidOperationException(
-                            "Эксперимент: ошибка между созданием аренды и платежа");
-                    }
-
                     var payment = new Payment
                     {
                         RentalId = rental.Id,
@@ -165,17 +158,8 @@ public class RentalBusinessLogic
                     return (car, rental);
                 }
 
-                LogReservationStep(
-                    request,
-                    useTransaction ? "Режим: транзакция" : "Режим: без общей транзакции");
-
-				result = useTransaction
-	                    ? _repo.Write(CreateRentalAndPayment)
-	                    : _repo.WriteWithoutTransaction(CreateRentalAndPayment);
-
-				LogReservationStep(
-					request,
-					useTransaction ? "COMMIT / SUCCESS" : "SUCCESS");
+                result = WriteReplicated(request, CreateRentalAndPayment);
+	                    
 			}
 			catch
 			{
@@ -203,7 +187,7 @@ public class RentalBusinessLogic
             throw new DomainException(ErrorCode.InvalidInput, "Поле 'RentalId' должно быть корректным числом");
         }
 
-        var result = _repo.Write(db =>
+        var result = WriteReplicated(request, db =>
         {
             var rental = db.GetRental(rentalId)
                 ?? throw new DomainException(ErrorCode.ObjectNotFound, "Аренда не найдена");
@@ -231,14 +215,15 @@ public class RentalBusinessLogic
                 "Поле 'RentalId' должно быть корректным числом");
         }
 
-        var result = _repo.Write(db =>
+		var returnedAt = DateTime.UtcNow;
+
+		var result = WriteReplicated(request, db =>
         {
             var rental = db.GetRental(rentalId)
                 ?? throw new DomainException(ErrorCode.ObjectNotFound, "Аренда не найдена");
             if (rental.Status is not (RentalStatus.Reserved or RentalStatus.Active))
                 throw new DomainException(ErrorCode.InvalidInput,
                     $"Возврат невозможен: аренда в статусе '{rental.Status}'");
-            var returnedAt = DateTime.UtcNow;
             rental.Status = RentalStatus.Completed;
             rental.ActualReturnDate = returnedAt;
             rental.ReturnLocationId = rental.PickupLocationId;
@@ -303,5 +288,242 @@ public class RentalBusinessLogic
 
 		Console.WriteLine(
 			$"[{DateTime.Now:HH:mm:ss.fff}] Клиент {clientId} -> Reserve: {step}");
+	}
+
+	private T WriteReplicated<T>(
+		Request request,
+		Func<RentalDataSession, T> operation)
+	{
+		lock (_replicationLock)
+		{
+			if (_replica is null)
+				return _primary.Write(operation);
+
+			var repository = GetAvailableRepository(request);
+
+			if (ReferenceEquals(repository, _replica))
+				return WriteToReplica(operation);
+
+			var primaryBefore = CreateSnapshot(_primary);
+			var replicaBefore = CreateSnapshot(_replica);
+
+			var clientId = string.IsNullOrWhiteSpace(request.ClientId)
+				? "Unknown"
+				: request.ClientId;
+
+			Log($"Client {clientId} -> {request.Operation}");
+
+			T result;
+
+			try
+			{
+				Log($"Primary -> UPDATE; State={GetState(_primary)}");
+
+				result = _primary.Write(operation);
+
+				Log("Primary -> SUCCESS; State=AVAILABLE");
+			}
+			catch
+			{
+				Log($"Primary -> FAIL; State={GetState(_primary)}");
+				throw;
+			}
+
+			Log("Replication -> START");
+
+			try
+			{
+				Log($"Replica -> UPDATE; State={GetState(_replica)}");
+
+				_replica.Write(operation);
+
+				Log("Replica -> SUCCESS; State=AVAILABLE");
+				Log("Replication -> SUCCESS");
+			}
+			catch
+			{
+				Log($"Replica -> FAIL; State={GetState(_replica)}");
+				Log("Replication -> FAIL");
+				throw;
+			}
+
+			var primaryAfter = CreateSnapshot(_primary);
+			var replicaAfter = CreateSnapshot(_replica);
+
+			Log(
+				$"Primary -> DATA: " +
+				$"\nBEFORE REPLICA {primaryBefore.Summary} -> \nAFTER REPLICA {primaryAfter.Summary}");
+
+			Log(
+				$"Replica -> DATA: " +
+				$"\nBEFORE REPLICA {replicaBefore.Summary} -> \nAFTER REPLICA {replicaAfter.Summary}");
+
+			var copiesAreEqual =
+				primaryAfter.Data == replicaAfter.Data;
+
+			Log(
+				$"Consistency -> " +
+				$"{(copiesAreEqual
+					? "PRIMARY = REPLICA"
+					: "PRIMARY != REPLICA")}");
+
+			if (!copiesAreEqual)
+			{
+				throw new InvalidOperationException(
+					"После репликации данные Primary и Replica различаются.");
+			}
+
+			return result;
+		}
+	}
+
+	private static (string Data, string Summary) CreateSnapshot(
+	PostgresRentalRepository repository)
+	{
+		return repository.Read(db =>
+		{
+			var cars = db.SearchCars(null);
+			var rentals = db.GetRentals();
+			var payments = db.GetPayments();
+
+			var rentalStates = string.Join(
+				", ",
+				rentals.Select(r => $"{r.Id}:{r.Status}"));
+
+			var paymentStates = string.Join(
+				", ",
+				payments.Select(p => $"{p.Id}:{p.Status}"));
+
+			var data = JsonSerializer.Serialize(new
+			{
+				Cars = cars,
+				Rentals = rentals,
+				Payments = payments
+			});
+
+			var summary =
+				$"Cars={cars.Count}; " +
+				$"Rentals=[{rentalStates}]; " +
+				$"Payments=[{paymentStates}]";
+
+			return (Data: data, Summary: summary);
+		});
+	}
+
+	private T WriteToReplica<T>(
+	Func<RentalDataSession, T> operation)
+	{
+		if (_replica is null)
+		{
+			throw new InvalidOperationException(
+				"Replica не настроена.");
+		}
+
+		var replicaBefore = CreateSnapshot(_replica);
+
+		try
+		{
+			Log("Replica -> UPDATE; State=AVAILABLE");
+
+			var result = _replica.Write(operation);
+
+			Log("Replica -> SUCCESS; State=AVAILABLE");
+
+			var replicaAfter = CreateSnapshot(_replica);
+
+			Log(
+				$"Replica -> DATA: " +
+				$"{replicaBefore.Summary} -> " +
+				$"{replicaAfter.Summary}");
+
+			Log(
+				"Consistency -> CHECK DEFERRED; " +
+				"Primary=UNAVAILABLE");
+
+			Log("Request -> SUCCESS");
+
+			return result;
+		}
+		catch
+		{
+			Log($"Replica -> FAIL; State={GetState(_replica)}");
+			Log("Request -> FAIL");
+			throw;
+		}
+	}
+
+	private static string GetState(
+		PostgresRentalRepository repository)
+	{
+		try
+		{
+			repository.CheckConnection();
+			return "AVAILABLE";
+		}
+		catch
+		{
+			return "UNAVAILABLE";
+		}
+	}
+
+	private PostgresRentalRepository GetAvailableRepository(
+	Request request)
+	{
+		var clientId = string.IsNullOrWhiteSpace(request.ClientId)
+			? "Unknown"
+			: request.ClientId;
+
+		Log(
+			$"Request received: Client {clientId} -> " +
+			$"{request.Operation}");
+
+		Log("Primary -> CHECK");
+
+		var primaryState = _primary.GetState();
+
+		Log(
+			$"Primary -> " +
+			$"{primaryState.ToString().ToUpperInvariant()}");
+
+		if (primaryState == StorageState.Available)
+		{
+			return _primary;
+		}
+
+		Log("Failover -> START");
+		Log("Replica -> CHECK");
+
+		if (_replica is null)
+		{
+			Log("Replica -> UNAVAILABLE");
+			Log("Failover -> FAIL");
+
+			throw new InvalidOperationException(
+				"Failover невозможен: Replica не настроена.");
+		}
+
+		var replicaState = _replica.GetState();
+
+		Log(
+			$"Replica -> " +
+			$"{replicaState.ToString().ToUpperInvariant()}");
+
+		if (replicaState == StorageState.Unavailable)
+		{
+			Log("Failover -> FAIL");
+
+			throw new InvalidOperationException(
+				"Primary и Replica недоступны.");
+		}
+
+		Log("Request redirected to Replica");
+
+		return _replica;
+	}
+
+	private static void Log(string message)
+	{
+		Console.WriteLine(
+			$"[{DateTime.Now:HH:mm:ss.fff}] {message}");
 	}
 }
