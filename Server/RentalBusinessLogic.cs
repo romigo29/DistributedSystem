@@ -19,11 +19,9 @@ public class RentalBusinessLogic
 	public event Action<Rental>? RentalCancelled;
 	public event Action<Rental>? CarReturned;
 	public event Action<Request>? CreateRentalProcessingStarted;
+	public event Action<RentalEvent>? EventOccurred;
 
-	public RentalBusinessLogic(
-		ReplicatedRentalStorage storage,
-		TimeSpan? raceConditionDelay = null,
-		TimeSpan? timeResponseDelay = null)
+	public RentalBusinessLogic(ReplicatedRentalStorage storage, TimeSpan? raceConditionDelay = null, TimeSpan? timeResponseDelay = null)
 	{
 		_storage = storage;
 		_raceConditionDelay = raceConditionDelay ?? TimeSpan.FromSeconds(10);
@@ -170,6 +168,7 @@ public class RentalBusinessLogic
 			}
 		}
 
+		RaiseEvent(request, RentalEventType.RentalCreated, result.rental);
 		CarReserved?.Invoke(result.car);
 		RentalCreated?.Invoke(result.rental);
 
@@ -207,6 +206,7 @@ public class RentalBusinessLogic
 			return rental;
 		});
 
+		RaiseEvent(request, RentalEventType.RentalCancelled, result);
 		RentalCancelled?.Invoke(result);
 		return Ok(request, result);
 	}
@@ -246,6 +246,7 @@ public class RentalBusinessLogic
 			return rental;
 		});
 
+		RaiseEvent(request, RentalEventType.CarReturned, result);
 		CarReturned?.Invoke(result);
 		return Ok(request, result);
 	}
@@ -267,6 +268,18 @@ public class RentalBusinessLogic
 			$"Server time = {serverTimeUtc:HH:mm:ss.fff} UTC");
 
 		return Ok(request, new TimeResponsePayload(serverTimeUtc));
+	}
+
+	private void RaiseEvent(Request request, RentalEventType eventType, Rental rental)
+	{
+		var rentalEvent = new RentalEvent(eventType, rental.Id, DateTimeOffset.UtcNow,
+			JsonSerializer.SerializeToElement(rental))
+		{
+			ClientId = string.IsNullOrWhiteSpace(request.ClientId) ? "Unknown" : request.ClientId,
+			RequestId = request.RequestId
+		};
+		ServerLog.Event("Server", "EVENT_CREATED", rentalEvent);
+		EventOccurred?.Invoke(rentalEvent);
 	}
 
 	private static StorageOperationContext CreateContext(Request request)

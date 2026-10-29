@@ -18,21 +18,28 @@ public class RentalServer
         _requestHandler = requestHandler;
     }
 
-    public async Task StartAsync()
+    public async Task StartAsync(CancellationToken cancellationToken = default)
     {
         var listener = new TcpListener(IPAddress.Any, _port);
         listener.Start();
         ServerLog.Write(
             $"Сервер запущен, ожидание подключений на порту {_port}...");
 
-        while (true)
+        try
         {
-            var tcpClient = await listener.AcceptTcpClientAsync();
-            _ = Task.Run(() => HandleClientAsync(tcpClient));
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                var tcpClient = await listener.AcceptTcpClientAsync(cancellationToken);
+                _ = Task.Run(() => HandleClientAsync(tcpClient, cancellationToken));
+            }
+        }
+        finally
+        {
+            listener.Stop();
         }
     }
 
-    private async Task HandleClientAsync(TcpClient tcpClient)
+    private async Task HandleClientAsync(TcpClient tcpClient, CancellationToken cancellationToken)
     {
         using (tcpClient)
         {
@@ -47,12 +54,16 @@ public class RentalServer
                 string? line;
                 try
                 {
-                    line = await reader.ReadLineAsync();
+                    line = await reader.ReadLineAsync(cancellationToken);
                 }
                 catch (IOException)
                 {
                     break;
                 }
+				catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+				{
+					break;
+				}
 
                 if (line is null)
                     break;

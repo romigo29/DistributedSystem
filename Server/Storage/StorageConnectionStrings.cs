@@ -6,7 +6,6 @@ public enum StorageState
 	Unavailable
 }
 
-
 public static class StorageConnectionStrings
 {
 	private const string PrimaryDefault =

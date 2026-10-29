@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using CarRentalSystem.Server.Infrastructure;
 using CarRentalSystem.Server.Storage;
 
@@ -5,44 +6,50 @@ namespace CarRentalSystem.Server;
 
 internal class Program
 {
-	private static async Task Main()
-	{
-		using var primary = new PostgresRentalRepository(
-			StorageConnectionStrings.Primary);
-		using var replica = new PostgresRentalRepository(
-			StorageConnectionStrings.Replica);
+    private static async Task Main()
+    {
+        using var primary = new PostgresRentalRepository(StorageConnectionStrings.Primary);
+        using var replica = new PostgresRentalRepository(StorageConnectionStrings.Replica);
+        var storage = new ReplicatedRentalStorage(primary, replica);
+        if (!storage.Initialize()) return;
 
-		var storage = new ReplicatedRentalStorage(primary, replica);
+        await using var demo = new PubSubDemo();
+        using var stop = new CancellationTokenSource();
+        ConsoleCancelEventHandler onCancel = (_, args) =>
+        {
+            args.Cancel = true;
+            stop.Cancel();
+        };
+        Console.CancelKeyPress += onCancel;
 
-		if (!storage.Initialize())
-			return;
+        var businessLogic = new RentalBusinessLogic(storage,
+            timeResponseDelay: TimeSpan.FromMilliseconds(500));
+        businessLogic.EventOccurred += rentalEvent => demo.Publisher.Publish(rentalEvent);
 
-		var businessLogic = new RentalBusinessLogic(
-			storage,
-			timeResponseDelay: TimeSpan.FromMilliseconds(500));
-		var requestHandler = new RequestHandler(businessLogic);
-		var server = new RentalServer(port: 5000, requestHandler);
-
-		businessLogic.CarReserved += car =>
-			ServerLog.Write($"[СОБЫТИЕ] Автомобиль №{car.Id} зарезервирован");
-
-		businessLogic.RentalCreated += rental =>
-			ServerLog.Write($"[СОБЫТИЕ] Аренда №{rental.Id} создана");
-
-		businessLogic.RentalCancelled += rental =>
-			ServerLog.Write($"[СОБЫТИЕ] Аренда №{rental.Id} отменена");
-
-		businessLogic.CarReturned += rental =>
-			ServerLog.Write(
-				$"[СОБЫТИЕ] Автомобиль по аренде №{rental.Id} возвращён");
-
-		try
-		{
-			await server.StartAsync();
-		}
-		catch (System.Net.Sockets.SocketException exception)
-		{
-			ServerLog.Write("Ошибка TCP-сервера", exception.Message);
-		}
-	}
+        var server = new RentalServer(5000, new RequestHandler(businessLogic));
+        Task serverTask = Task.CompletedTask;
+        Task consoleTask = Task.CompletedTask;
+        try
+        {
+            serverTask = server.StartAsync(stop.Token);
+            consoleTask = demo.RunConsoleAsync(stop.Token);
+            await Task.WhenAny(serverTask, consoleTask);
+        }
+        finally
+        {
+            stop.Cancel();
+            try
+            {
+                await Task.WhenAll(serverTask, consoleTask);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+            }
+            catch (SocketException exception)
+            {
+                ServerLog.Write("Ошибка TCP-сервера", exception.Message);
+            }
+            Console.CancelKeyPress -= onCancel;
+        }
+    }
 }

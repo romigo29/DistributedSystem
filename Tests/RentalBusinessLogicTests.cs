@@ -14,6 +14,35 @@ namespace CarRentalSystem.Tests;
 public class RentalBusinessLogicTests : IDisposable
 {
     [Fact]
+    public void Initialize_WhenCopiesDiffer_RestoresPrimaryFromReplica()
+    {
+        var primary = CreateSeededRepository();
+        using var replicaDatabase = new PostgresTestDatabase();
+        var replica = replicaDatabase.Repository;
+        var replicaHandler = CreateHandler(replica);
+
+        var response = SendCreateRental(
+            replicaHandler, "Client 2", "1", "1", "01.05.2027", "02.05.2027");
+
+        Assert.True(response.Success);
+        Assert.Empty(primary.Read(db => db.GetRentals()));
+        Assert.Single(replica.Read(db => db.GetRentals()));
+
+        var storage = new ReplicatedRentalStorage(primary, replica);
+
+        Assert.True(storage.Initialize());
+
+        var primarySnapshot = primary.Read(
+            db => db.ExportReplicationSnapshot());
+        var replicaSnapshot = replica.Read(
+            db => db.ExportReplicationSnapshot());
+
+        Assert.Equal(
+            JsonSerializer.Serialize(replicaSnapshot),
+            JsonSerializer.Serialize(primarySnapshot));
+    }
+
+    [Fact]
     public void ReplaceReplicationSnapshot_RestoresDataAndIdentitySequences()
     {
         var repository = CreateSeededRepository();

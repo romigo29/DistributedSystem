@@ -10,16 +10,14 @@ public sealed record StorageOperationContext(string ClientId, string Operation);
 
 public sealed class ReplicatedRentalStorage
 {
-	private readonly PostgresRentalRepository _primary;
-	private readonly PostgresRentalRepository? _replica;
+	private readonly IRentalRepository _primary;
+	private readonly IRentalRepository? _replica;
 	private readonly object _replicationLock = new();
 	private readonly List<string> _failoverOperations = [];
 
 	private bool _replicaContainsLatestData;
 
-	public ReplicatedRentalStorage(
-		PostgresRentalRepository primary,
-		PostgresRentalRepository? replica = null)
+	public ReplicatedRentalStorage(IRentalRepository primary, IRentalRepository? replica = null)
 	{
 		_primary = primary;
 		_replica = replica;
@@ -33,11 +31,9 @@ public sealed class ReplicatedRentalStorage
 		LogState("Primary", primaryState);
 		LogState("Replica", replicaState);
 
-		if (primaryState == StorageState.Unavailable &&
-			replicaState == StorageState.Unavailable)
+		if (primaryState == StorageState.Unavailable && replicaState == StorageState.Unavailable)
 		{
-			ServerLog.Write(
-				"Запуск невозможен: Primary и Replica недоступны.");
+			ServerLog.Write("Запуск невозможен: Primary и Replica недоступны.");
 			return false;
 		}
 
@@ -50,8 +46,7 @@ public sealed class ReplicatedRentalStorage
 
 		if (replicaState == StorageState.Unavailable)
 		{
-			ServerLog.Write(
-				"Сервер запущен без репликации: Replica недоступна.");
+			ServerLog.Write("Сервер запущен без репликации: Replica недоступна.");
 			return true;
 		}
 
@@ -59,17 +54,29 @@ public sealed class ReplicatedRentalStorage
 		var replicaSnapshot = CreateSnapshot(_replica!);
 		var copiesAreEqual = primarySnapshot.Data == replicaSnapshot.Data;
 
-		ServerLog.Write(
-			copiesAreEqual
-				? "Начальное состояние: Primary = Replica"
-				: "Начальное состояние: Primary != Replica. Требуется синхронизация.");
+		if (copiesAreEqual)
+		{
+			ServerLog.Write("Начальное состояние: Primary = Replica");
+			return true;
+		}
 
-		return copiesAreEqual;
+		ServerLog.Write("Начальное состояние: Primary != Replica.");
+		ServerLog.Write("Recovery policy", "Replica -> Primary");
+		_replicaContainsLatestData = true;
+
+		try
+		{
+			SynchronizePrimaryFromReplica();
+			return true;
+		}
+		catch (DomainException exception)
+		{
+			ServerLog.Write("Запуск невозможен", exception.Message);
+			return false;
+		}
 	}
 
-	public T Read<T>(
-		StorageOperationContext context,
-		Func<RentalDataSession, T> operation)
+	public T Read<T>(StorageOperationContext context, Func<RentalDataSession, T> operation)
 	{
 		var repository = GetAvailableRepository(context);
 		var result = repository.Read(operation);
@@ -78,9 +85,7 @@ public sealed class ReplicatedRentalStorage
 		return result;
 	}
 
-	public T Write<T>(
-		StorageOperationContext context,
-		Func<RentalDataSession, T> operation)
+	public T Write<T>(StorageOperationContext context, Func<RentalDataSession, T> operation)
 	{
 		lock (_replicationLock)
 		{
@@ -172,8 +177,7 @@ public sealed class ReplicatedRentalStorage
 
 			try
 			{
-				var snapshot = _replica.Read(
-					db => db.ExportReplicationSnapshot());
+				var snapshot = _replica.Read(db => db.ExportReplicationSnapshot());
 
 				_primary.Write(db =>
 				{
@@ -250,17 +254,6 @@ public sealed class ReplicatedRentalStorage
 		var primaryAfter = CreateSnapshot(_primary);
 		var replicaAfter = CreateSnapshot(_replica!);
 
-		ServerLog.Write(
-			"Primary",
-			"DATA",
-			$"\nBEFORE REPLICA {primaryBefore.Summary} -> " +
-			$"\nAFTER REPLICA {primaryAfter.Summary}");
-		ServerLog.Write(
-			"Replica",
-			"DATA",
-			$"\nBEFORE REPLICA {replicaBefore.Summary} -> " +
-			$"\nAFTER REPLICA {replicaAfter.Summary}");
-
 		var copiesAreEqual = primaryAfter.Data == replicaAfter.Data;
 		ServerLog.Write(
 			"Consistency",
@@ -321,7 +314,7 @@ public sealed class ReplicatedRentalStorage
 		}
 	}
 
-	private PostgresRentalRepository GetAvailableRepository(
+	private IRentalRepository GetAvailableRepository(
 		StorageOperationContext context)
 	{
 		ServerLog.Write(
@@ -371,7 +364,7 @@ public sealed class ReplicatedRentalStorage
 	}
 
 	private static (string Data, string Summary) CreateSnapshot(
-		PostgresRentalRepository repository)
+		IRentalRepository repository)
 	{
 		return repository.Read(db =>
 		{
@@ -391,7 +384,7 @@ public sealed class ReplicatedRentalStorage
 		});
 	}
 
-	private static string GetState(PostgresRentalRepository repository)
+	private static string GetState(IRentalRepository repository)
 	{
 		return repository.GetState() == StorageState.Available
 			? "AVAILABLE"

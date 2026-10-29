@@ -3,7 +3,7 @@ using CarRentalSystem.Server.Infrastructure;
 
 namespace CarRentalSystem.Server.Storage;
 
-public sealed class PostgresRentalRepository : IDisposable
+public sealed class PostgresRentalRepository : IRentalRepository, IDisposable
 {
 	private readonly NpgsqlDataSource _dataSource;
 
