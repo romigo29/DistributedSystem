@@ -35,7 +35,7 @@ public class PubSubIntegrationTests
         {
             await process.StandardInput.WriteLineAsync(string.Join('\n', new[]
             {
-                "status", "add", "analytics", "down Broker1", "status", "up Broker1", "stats", "wait", "quit"
+                "status", "add AuditService", "analytics", "down Broker1", "status", "up Broker1", "stats", "wait", "quit"
             }));
             process.StandardInput.Close();
             await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));

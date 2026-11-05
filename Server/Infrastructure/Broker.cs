@@ -1,17 +1,14 @@
-using System.Diagnostics;
 using System.Threading.Channels;
 using CarRentalSystem.Shared.Models;
 
 namespace CarRentalSystem.Server.Infrastructure;
 
-// Publisher зависит только от приёма события, а не от управления подписками.
 public interface IEventBroker
 {
 	string Name { get; }
 	PublicationResult Publish(RentalEvent rentalEvent);
 }
 
-// Success означает принятие в очередь. Обработка завершается независимо.
 public sealed record PublicationResult(bool Success, string? BrokerName, string Message);
 
 
@@ -42,12 +39,10 @@ public sealed class Broker : IEventBroker, IAsyncDisposable
         }
     }
 
-    // Включает ожидающие, обрабатываемые и повторяемые доставки.
     public int PendingCount { get { lock (_sync) return _pending; } }
 
     public Broker(string name = "Broker1", TimeSpan? retryDelay = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
         Name = name;
         _retryDelay = retryDelay ?? TimeSpan.FromSeconds(1);
         if (_retryDelay <= TimeSpan.Zero || _retryDelay.TotalMilliseconds > int.MaxValue)
@@ -56,14 +51,12 @@ public sealed class Broker : IEventBroker, IAsyncDisposable
 
     public void Register(Subscriber subscriber)
     {
-        ArgumentNullException.ThrowIfNull(subscriber);
         lock (_sync)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
             if (_subscribers.TryGetValue(subscriber.Name, out var existing))
             {
                 if (!ReferenceEquals(existing.Subscriber, subscriber))
-                    throw new ArgumentException($"Имя {subscriber.Name} уже зарегистрировано.");
+                    throw new ArgumentException($"Имя {subscriber.Name} уже зарегистрировано");
                 return;
             }
 
@@ -81,7 +74,6 @@ public sealed class Broker : IEventBroker, IAsyncDisposable
 
         lock (_sync)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
             if (!_subscribers.TryGetValue(subscriberName, out var subscription))
                 throw new ArgumentException($"Subscriber '{subscriberName}' не зарегистрирован.");
             subscription.EventTypes.Add(eventType);
@@ -91,8 +83,6 @@ public sealed class Broker : IEventBroker, IAsyncDisposable
 
     public PublicationResult Publish(RentalEvent rentalEvent)
     {
-        ArgumentNullException.ThrowIfNull(rentalEvent);
-        rentalEvent.Validate();
 
         lock (_sync)
         {
@@ -104,21 +94,15 @@ public sealed class Broker : IEventBroker, IAsyncDisposable
                 .ToArray();
 
             if (recipients.Length == 0)
-            {
-                ServerLog.Event(Name, "NO_SUBSCRIBERS", rentalEvent);
                 return new PublicationResult(false, Name, "Нет подписчиков на этот тип события.");
-            }
 
-            // Очередь владеет снимком JSON, а не временем жизни JsonDocument вызывающего кода.
             var snapshot = rentalEvent with { Data = rentalEvent.Data.Clone() };
-            var dispatch = new Dispatch(snapshot, recipients.Length);
             if (_pending == 0)
                 _idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _pending += recipients.Length;
 
-            ServerLog.Event(Name, "EVENT_RECEIVED", snapshot, $"Recipients={recipients.Length}");
             foreach (var recipient in recipients)
-                recipient.Queue.Writer.TryWrite(dispatch);
+                recipient.Queue.Writer.TryWrite(snapshot);
 
             return new PublicationResult(true, Name, $"Событие принято; получателей: {recipients.Length}.");
         }
@@ -133,32 +117,32 @@ public sealed class Broker : IEventBroker, IAsyncDisposable
     {
         try
         {
-            await foreach (var dispatch in subscription.Queue.Reader.ReadAllAsync(cancellationToken))
+            await foreach (var rentalEvent in subscription.Queue.Reader.ReadAllAsync(cancellationToken))
             {
-                await DeliverAsync(subscription.Subscriber, dispatch, cancellationToken);
-
-                if (Interlocked.Decrement(ref dispatch.Remaining) == 0)
-                    ServerLog.Event(Name, "EVENT_COMPLETED", dispatch.Event,
-                        $"AllSubscribersMs={Stopwatch.GetElapsedTime(dispatch.Started).TotalMilliseconds:F1}");
-
-                lock (_sync)
-                {
-                    _pending--;
-                    if (_pending == 0)
-                        _idle.TrySetResult();
-                }
+                await DeliverAsync(subscription.Subscriber, rentalEvent, cancellationToken);
+                MarkDeliveryCompleted();
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Остановка процесса прекращает фоновые обработчики.
+        
         }
     }
 
-    private async Task DeliverAsync(Subscriber subscriber, Dispatch dispatch,
+    private void MarkDeliveryCompleted()
+    {
+        lock (_sync)
+        {
+            if (--_pending == 0)
+                _idle.TrySetResult();
+        }
+    }
+
+    private async Task DeliverAsync(Subscriber subscriber, RentalEvent rentalEvent,
         CancellationToken cancellationToken)
     {
-        var attempt = 0;
+        var failureLogged = false;
+
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -168,18 +152,10 @@ public sealed class Broker : IEventBroker, IAsyncDisposable
                 continue;
             }
 
-            attempt++;
-            var started = Stopwatch.GetTimestamp();
-            ServerLog.Event(Name, "DELIVER", dispatch.Event,
-                $"Subscriber={subscriber.Name}; Attempt={attempt}; " +
-                $"DeliveryMs={Stopwatch.GetElapsedTime(dispatch.Started).TotalMilliseconds:F1}");
-
             try
             {
-                ServerLog.Event(subscriber.Name, "START", dispatch.Event, $"Attempt={attempt}");
-                await subscriber.HandleAsync(dispatch.Event, cancellationToken);
-                ServerLog.Event(subscriber.Name, "SUCCESS", dispatch.Event,
-                    $"Attempt={attempt}; ProcessingMs={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1}");
+                await subscriber.HandleAsync(rentalEvent, cancellationToken);
+                ServerLog.Event(rentalEvent, Name, subscriber.Name, "SUCCESS");
                 return;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -188,11 +164,11 @@ public sealed class Broker : IEventBroker, IAsyncDisposable
             }
             catch (Exception exception)
             {
-                ServerLog.Event(Name, "DELIVERY_FAILED", dispatch.Event,
-                    $"Subscriber={subscriber.Name}; Attempt={attempt}; " +
-                    $"ProcessingMs={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1}; {exception.Message}");
-                ServerLog.Event(Name, "RETRY_SCHEDULED", dispatch.Event,
-                    $"Subscriber={subscriber.Name}; DelayMs={_retryDelay.TotalMilliseconds:F0}");
+                if (!failureLogged)
+                {
+                    ServerLog.Event(rentalEvent, Name, subscriber.Name, "FAILED", exception.Message);
+                    failureLogged = true;
+                }
                 await Task.Delay(_retryDelay, cancellationToken);
             }
         }
@@ -230,16 +206,8 @@ public sealed class Broker : IEventBroker, IAsyncDisposable
     {
         public Subscriber Subscriber { get; } = subscriber;
         public HashSet<RentalEventType> EventTypes { get; } = new();
-        public Channel<Dispatch> Queue { get; } = Channel.CreateUnbounded<Dispatch>(
+        public Channel<RentalEvent> Queue { get; } = Channel.CreateUnbounded<RentalEvent>(
             new UnboundedChannelOptions { SingleReader = true, AllowSynchronousContinuations = false });
         public Task Worker { get; set; } = Task.CompletedTask;
-    }
-
-    // Общий счётчик нужен только для измерения завершения всех получателей события.
-    private sealed class Dispatch(RentalEvent rentalEvent, int remaining)
-    {
-        public RentalEvent Event { get; } = rentalEvent;
-        public long Started { get; } = Stopwatch.GetTimestamp();
-        public int Remaining = remaining;
     }
 }

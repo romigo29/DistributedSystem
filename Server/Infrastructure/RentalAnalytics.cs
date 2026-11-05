@@ -11,12 +11,12 @@ public sealed class RentalAnalytics
 
     public IReadOnlyDictionary<RentalEventType, int> Events
     {
-        get { lock (_sync) return new Dictionary<RentalEventType, int>(_events); }
+        get { lock (_sync) return _events.ToDictionary(); }
     }
 
     public IReadOnlyDictionary<string, int> Clients
     {
-        get { lock (_sync) return new Dictionary<string, int>(_clients); }
+        get { lock (_sync) return _clients.ToDictionary(); }
     }
 
     public Task HandleAsync(RentalEvent rentalEvent, CancellationToken cancellationToken)
@@ -27,10 +27,12 @@ public sealed class RentalAnalytics
             // При доставке как минимум один раз статистика не должна считать повторы.
             if (!_processed.Add(rentalEvent.EventId))
                 return Task.CompletedTask;
-            _events[rentalEvent.EventType] = _events.GetValueOrDefault(rentalEvent.EventType) + 1;
-            _clients[rentalEvent.ClientId] = _clients.GetValueOrDefault(rentalEvent.ClientId) + 1;
+            Increment(_events, rentalEvent.EventType);
+            Increment(_clients, rentalEvent.ClientId);
         }
-        ServerLog.Event("AnalyticsService", "COUNTED", rentalEvent);
         return Task.CompletedTask;
     }
+
+    private static void Increment<TKey>(Dictionary<TKey, int> counters, TKey key)
+        where TKey : notnull => counters[key] = counters.GetValueOrDefault(key) + 1;
 }

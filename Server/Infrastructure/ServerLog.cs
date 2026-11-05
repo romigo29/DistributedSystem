@@ -4,13 +4,15 @@ namespace CarRentalSystem.Server.Infrastructure;
 
 public static class ServerLog
 {
-	public static void Event(string source, string action, RentalEvent rentalEvent, string? details = null)
+	public static void Event(RentalEvent rentalEvent, string broker, string? subscriber,
+		string result, string? error = null)
 	{
-		Write(source, action,
-			$"Client={rentalEvent.ClientId}; {rentalEvent.EventType}; " +
-			$"EntityId={rentalEvent.EntityId}; EventId={rentalEvent.EventId}; " +
-			$"RequestId={rentalEvent.RequestId}" +
-			(string.IsNullOrEmpty(details) ? string.Empty : $"; {details}"));
+		ArgumentNullException.ThrowIfNull(rentalEvent);
+		var errorDetails = string.IsNullOrWhiteSpace(error) ? string.Empty : $"; Error={error}";
+
+		Write($"Client={rentalEvent.ClientId}; Event={rentalEvent.EventType}; " +
+			$"Publisher=Publisher; Broker={broker}; Subscriber={subscriber ?? "-"}; " +
+			$"Result={result}{errorDetails}");
 	}
 
 	public static void Write(string message)

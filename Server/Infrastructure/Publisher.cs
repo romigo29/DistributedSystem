@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using CarRentalSystem.Shared.Models;
 
 namespace CarRentalSystem.Server.Infrastructure;
@@ -11,26 +10,19 @@ public sealed class Publisher
     {
         ArgumentNullException.ThrowIfNull(brokers);
         if (brokers.Length == 0 || brokers.Any(broker => broker is null))
-            throw new ArgumentException("Нужен хотя бы один Broker.", nameof(brokers));
+            throw new ArgumentException("Нужен хотя бы один Broker", nameof(brokers));
         _brokers = brokers.ToArray();
     }
 
     public PublicationResult Publish(RentalEvent rentalEvent)
     {
-        var started = Stopwatch.GetTimestamp();
-        try
+        if (rentalEvent is null)
         {
-            ArgumentNullException.ThrowIfNull(rentalEvent);
-            Enum.IsDefined(rentalEvent.EventType);
-
-		}
-        catch (Exception exception) when (exception is ArgumentException or ObjectDisposedException)
-        {
-            ServerLog.Write("Publisher", "REJECTED", exception.Message);
-            return new PublicationResult(false, null, exception.Message);
+            var error = new ArgumentNullException(nameof(rentalEvent)).Message;
+            ServerLog.Write("Publisher", "REJECTED", error);
+            return new PublicationResult(false, null, error);
         }
 
-        ServerLog.Event("Publisher", "PUBLISH", rentalEvent);
         var errors = new List<string>();
 
         foreach (var broker in _brokers)
@@ -40,22 +32,20 @@ public sealed class Publisher
                 var result = broker.Publish(rentalEvent);
                 if (result.Success)
                 {
-                    ServerLog.Event("Publisher", "ACCEPTED", rentalEvent,
-                        $"Broker={broker.Name}; PublicationMs={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1}");
+                    ServerLog.Event(rentalEvent, broker.Name, null, "ACCEPTED");
                     return result;
                 }
                 errors.Add($"{broker.Name}: {result.Message}");
-               
             }
             catch (Exception exception)
             {
                 errors.Add($"{broker.Name}: {exception.Message}");
-         
             }
         }
 
         var message = string.Join(" | ", errors);
-        ServerLog.Event("Publisher", "FAIL", rentalEvent, message);
+        ServerLog.Event(rentalEvent, string.Join(',', _brokers.Select(broker => broker.Name)),
+            null, "FAILED", message);
         return new PublicationResult(false, null, message);
     }
 }

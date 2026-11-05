@@ -21,13 +21,4 @@ public sealed record RentalEvent(
 	public string ClientId { get; init; } = "Unknown";
 	public Guid RequestId { get; init; }
 
-	public void Validate()
-	{
-		if (!Enum.IsDefined(EventType))
-			throw new ArgumentException($"Неизвестный тип события: '{EventType}'.");
-		if (EventId == Guid.Empty || EntityId <= 0 || Timestamp == default)
-			throw new ArgumentException("Некорректные идентификаторы или время события.");
-		if (Data.ValueKind != JsonValueKind.Object)
-			throw new ArgumentException("Данные события должны быть JSON-объектом.");
-	}
 }

@@ -47,15 +47,18 @@ public sealed class Subscriber
 
     public async Task HandleAsync(RentalEvent rentalEvent, CancellationToken cancellationToken)
     {
-        if (!IsAvailable)
-            throw new IOException($"Subscriber {Name} недоступен.");
+        TimeSpan delay;
+        lock (_sync)
+        {
+            EnsureAvailable($"Subscriber {Name} недоступен.");
+            delay = _delay;
+        }
 
-        await Task.Delay(Delay, cancellationToken);
+        await Task.Delay(delay, cancellationToken);
 
         lock (_sync)
         {
-            if (!_available)
-                throw new IOException($"Subscriber {Name} отключился во время обработки.");
+            EnsureAvailable($"Subscriber {Name} отключился во время обработки.");
             if (_failuresRemaining > 0)
             {
                 _failuresRemaining--;
@@ -64,5 +67,11 @@ public sealed class Subscriber
         }
 
         await _handler(rentalEvent, cancellationToken);
+    }
+
+    private void EnsureAvailable(string message)
+    {
+        if (!_available)
+            throw new IOException(message);
     }
 }

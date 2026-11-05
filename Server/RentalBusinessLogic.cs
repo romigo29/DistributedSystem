@@ -278,7 +278,6 @@ public class RentalBusinessLogic
 			ClientId = string.IsNullOrWhiteSpace(request.ClientId) ? "Unknown" : request.ClientId,
 			RequestId = request.RequestId
 		};
-		ServerLog.Event("Server", "EVENT_CREATED", rentalEvent);
 		EventOccurred?.Invoke(rentalEvent);
 	}
 

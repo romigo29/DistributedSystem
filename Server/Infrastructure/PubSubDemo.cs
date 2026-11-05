@@ -4,13 +4,13 @@ using CarRentalSystem.Shared.Models;
 
 namespace CarRentalSystem.Server.Infrastructure;
 
-// Настройка приложения и команды для экспериментов из задания.
 public sealed class PubSubDemo : IAsyncDisposable
 {
     private readonly Broker[] _brokers = [new("Broker1"), new("Broker2")];
     private readonly Dictionary<string, Subscriber> _subscribers = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<int, (DateTimeOffset Time, RentalStatus Status)> _rentalStates = new();
     private readonly RentalAnalytics _analytics = new();
+    private int _loggedEvents;
     private int _notifications;
 
     public Publisher Publisher { get; }
@@ -20,7 +20,7 @@ public sealed class PubSubDemo : IAsyncDisposable
         Publisher = new Publisher(_brokers);
         AddSubscriber(new Subscriber("Logger", (rentalEvent, _) =>
         {
-            ServerLog.Event("Logger", "RECEIVED", rentalEvent, rentalEvent.Data.GetRawText());
+            Interlocked.Increment(ref _loggedEvents);
             return Task.CompletedTask;
         }, TimeSpan.FromSeconds(1)), Enum.GetValues<RentalEventType>());
 
@@ -31,15 +31,12 @@ public sealed class PubSubDemo : IAsyncDisposable
             var state = (Time: rentalEvent.Timestamp, Status: rental.Status);
             _rentalStates.AddOrUpdate(rental.Id, state,
                 (_, current) => state.Time >= current.Time ? state : current);
-            ServerLog.Event("CarService", "PROJECTION_UPDATED", rentalEvent, $"Status={rental.Status}");
             return Task.CompletedTask;
-        }, TimeSpan.FromSeconds(3)), Enum.GetValues<RentalEventType>());
+        }, TimeSpan.FromSeconds(3)), RentalEventType.RentalCreated);
 
         AddSubscriber(new Subscriber("NotificationService", (rentalEvent, _) =>
         {
             Interlocked.Increment(ref _notifications);
-            ServerLog.Event("NotificationService", "NOTIFIED", rentalEvent,
-                $"Уведомление клиенту: аренда №{rentalEvent.EntityId}, {rentalEvent.EventType}");
             return Task.CompletedTask;
         }, TimeSpan.FromSeconds(2)), RentalEventType.RentalCreated, RentalEventType.RentalCancelled);
     }
@@ -109,13 +106,12 @@ public sealed class PubSubDemo : IAsyncDisposable
                     FindSubscriber(parts[1]).Delay = TimeSpan.FromMilliseconds(milliseconds);
                     ServerLog.Write(parts[1], "DELAY", $"Ms={milliseconds}");
                     break;
-                case "add":
-                    if (_subscribers.ContainsKey("AuditService"))
-                        throw new ArgumentException("AuditService уже подключён.");
-                    AddSubscriber(new Subscriber("AuditService", (rentalEvent, _) =>
+                case "add" when parts.Length == 2:
+                    var subscriberName = parts[1];
+                    if (_subscribers.ContainsKey(subscriberName))
+                        throw new ArgumentException($"{subscriberName} уже подключён.");
+                    AddSubscriber(new Subscriber(subscriberName, (rentalEvent, _) =>
                     {
-                        ServerLog.Event("AuditService", "AUDITED", rentalEvent,
-                            $"CreatedAt={rentalEvent.Timestamp:O}");
                         return Task.CompletedTask;
                     }), RentalEventType.RentalCreated);
                     break;
@@ -127,12 +123,13 @@ public sealed class PubSubDemo : IAsyncDisposable
                     break;
                 case "subscribe" when parts.Length == 3:
                     var target = FindSubscriber(parts[1]);
-                    if (!Enum.GetNames<RentalEventType>().Contains(parts[2]))
+                    if (!Enum.TryParse<RentalEventType>(parts[2], out var eventType) ||
+                        !Enum.IsDefined(eventType))
                         throw new ArgumentException($"Неизвестный тип события: '{parts[2]}'.");
-                    var eventType = Enum.Parse<RentalEventType>(parts[2]);
                     foreach (var broker in _brokers) broker.Subscribe(eventType, target.Name);
                     break;
                 case "stats":
+                    ServerLog.Write("Logger", "TOTAL", Volatile.Read(ref _loggedEvents).ToString());
                     ServerLog.Write("CarService", "STATES", string.Join(", ",
                         _rentalStates.OrderBy(pair => pair.Key).Select(pair => $"{pair.Key}:{pair.Value.Status}")));
                     ServerLog.Write("NotificationService", "TOTAL", $"{Volatile.Read(ref _notifications)}");
@@ -174,8 +171,8 @@ public sealed class PubSubDemo : IAsyncDisposable
             : throw new ArgumentException($"Subscriber '{name}' не зарегистрирован.");
 
     private static void WriteHelp() => ServerLog.Write(
-        "Команды: help | status | up/down <имя> | fail <Subscriber> <число ошибок> | " +
-        "delay <Subscriber> <мс> | add | analytics | subscribe <Subscriber> <EventType> | stats | wait | quit");
+        "Команды: help \n status \n up/down <имя сервиса> \n fail <Subscriber> <число ошибок> \n " +
+        "delay <Subscriber> <мс> \n add \n analytics \n subscribe <Subscriber> <EventType> \n stats \n wait \n quit");
 
     public async ValueTask DisposeAsync()
     {
