@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using CarRentalSystem.Server.Cluster;
 using CarRentalSystem.Shared.Models;
 
 namespace CarRentalSystem.Server.Infrastructure;
@@ -12,11 +13,13 @@ public sealed class PubSubDemo : IAsyncDisposable
     private readonly RentalAnalytics _analytics = new();
     private int _loggedEvents;
     private int _notifications;
+    private readonly ClusterCommandHandler? _clusterCommands;
 
     public Publisher Publisher { get; }
 
-    public PubSubDemo()
+    public PubSubDemo(ClusterManager? cluster = null)
     {
+        _clusterCommands = cluster is null ? null : new ClusterCommandHandler(cluster);
         Publisher = new Publisher(_brokers);
         AddSubscriber(new Subscriber("Logger", (rentalEvent, _) =>
         {
@@ -55,6 +58,7 @@ public sealed class PubSubDemo : IAsyncDisposable
     public async Task RunConsoleAsync(CancellationToken cancellationToken)
     {
         WriteHelp();
+        if (_clusterCommands is not null) ClusterCommandHandler.WriteHelp();
         while (!cancellationToken.IsCancellationRequested)
         {
             var line = await Task.Run(Console.ReadLine).WaitAsync(cancellationToken);
@@ -73,10 +77,15 @@ public sealed class PubSubDemo : IAsyncDisposable
         if (parts.Length == 0) return true;
         try
         {
+            if (_clusterCommands is not null &&
+                await _clusterCommands.TryExecuteAsync(line, cancellationToken))
+                return true;
+
             switch (parts[0].ToLowerInvariant())
             {
                 case "help":
                     WriteHelp();
+                    if (_clusterCommands is not null) ClusterCommandHandler.WriteHelp();
                     break;
                 case "status":
                     foreach (var broker in _brokers)
@@ -159,7 +168,8 @@ public sealed class PubSubDemo : IAsyncDisposable
                     throw new ArgumentException("Неизвестная команда или параметры. Введите help.");
             }
         }
-        catch (ArgumentException exception)
+        catch (Exception exception) when (
+            exception is ArgumentException or InvalidOperationException)
         {
             ServerLog.Write("Console", "ERROR", exception.Message);
         }
@@ -171,8 +181,8 @@ public sealed class PubSubDemo : IAsyncDisposable
             : throw new ArgumentException($"Subscriber '{name}' не зарегистрирован.");
 
     private static void WriteHelp() => ServerLog.Write(
-        "Команды: help \n status \n up/down <имя сервиса> \n fail <Subscriber> <число ошибок> \n " +
-        "delay <Subscriber> <мс> \n add \n analytics \n subscribe <Subscriber> <EventType> \n stats \n wait \n quit");
+        "Команды Pub/Sub: help | status | up/down <имя сервиса> | fail <Subscriber> <число ошибок> | " +
+        "delay <Subscriber> <мс> | add | analytics | subscribe <Subscriber> <EventType> | stats | wait | quit");
 
     public async ValueTask DisposeAsync()
     {

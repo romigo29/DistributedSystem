@@ -24,7 +24,6 @@ public sealed class RentalAnalytics
         cancellationToken.ThrowIfCancellationRequested();
         lock (_sync)
         {
-            // При доставке как минимум один раз статистика не должна считать повторы.
             if (!_processed.Add(rentalEvent.EventId))
                 return Task.CompletedTask;
             Increment(_events, rentalEvent.EventType);

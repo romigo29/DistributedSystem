@@ -1,0 +1,9 @@
+*
+!Server/
+!Server/**
+!Shared/
+!Shared/**
+**/[Bb]in/
+**/[Oo]bj/
+**/.env
+**/*.env

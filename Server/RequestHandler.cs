@@ -63,9 +63,9 @@ public class RequestHandler
                 case OperationType.CreateRental:
                     return await _businessLogic.CreateRentalAsync(request);
                 case OperationType.CancelRental:
-                    return _businessLogic.CancelRental(request);
+                    return await _businessLogic.CancelRentalAsync(request);
                 case OperationType.ReturnCar:
-                    return _businessLogic.ReturnCar(request);
+                    return await _businessLogic.ReturnCarAsync(request);
 				case OperationType.TimeRequest:
 					return await _businessLogic.GetServerTimeAsync(request);
 				default:

@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using CarRentalSystem.Server.Cluster;
 using CarRentalSystem.Server.Infrastructure;
 using CarRentalSystem.Server.Storage;
 
@@ -13,7 +14,6 @@ internal class Program
         var storage = new ReplicatedRentalStorage(primary, replica);
         if (!storage.Initialize()) return;
 
-        await using var demo = new PubSubDemo();
         using var stop = new CancellationTokenSource();
         ConsoleCancelEventHandler onCancel = (_, args) =>
         {
@@ -22,8 +22,13 @@ internal class Program
         };
         Console.CancelKeyPress += onCancel;
 
+        await using var cluster = new ClusterManager();
+        await cluster.StartAsync(stop.Token);
+        await using var demo = new PubSubDemo(cluster);
+
         var businessLogic = new RentalBusinessLogic(storage,
-            timeResponseDelay: TimeSpan.FromMilliseconds(500));
+            timeResponseDelay: TimeSpan.FromMilliseconds(500),
+            consensus: cluster.Consensus);
         businessLogic.EventOccurred += rentalEvent => demo.Publisher.Publish(rentalEvent);
 
         var server = new RentalServer(5000, new RequestHandler(businessLogic));

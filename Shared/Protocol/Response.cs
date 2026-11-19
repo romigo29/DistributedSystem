@@ -12,6 +12,7 @@ public enum ErrorCode
 	ReplicationFailed,
 	SynchronizationFailed,
 	InconsistentData,
+	ConsensusNotAchieved,
 	InternalError
 }
 

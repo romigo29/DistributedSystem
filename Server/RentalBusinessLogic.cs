@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using CarRentalSystem.Server.Cluster;
 using CarRentalSystem.Server.Infrastructure;
 using CarRentalSystem.Server.Storage;
 using CarRentalSystem.Shared.Models;
@@ -13,6 +14,7 @@ public class RentalBusinessLogic
 	private readonly object _reservationLock = new();
 	private readonly TimeSpan _raceConditionDelay;
 	private readonly TimeSpan _timeResponseDelay;
+	private readonly IConsensusCoordinator? _consensus;
 
 	public event Action<Car>? CarReserved;
 	public event Action<Rental>? RentalCreated;
@@ -21,11 +23,16 @@ public class RentalBusinessLogic
 	public event Action<Request>? CreateRentalProcessingStarted;
 	public event Action<RentalEvent>? EventOccurred;
 
-	public RentalBusinessLogic(ReplicatedRentalStorage storage, TimeSpan? raceConditionDelay = null, TimeSpan? timeResponseDelay = null)
+	public RentalBusinessLogic(
+		ReplicatedRentalStorage storage,
+		TimeSpan? raceConditionDelay = null,
+		TimeSpan? timeResponseDelay = null,
+		IConsensusCoordinator? consensus = null)
 	{
 		_storage = storage;
 		_raceConditionDelay = raceConditionDelay ?? TimeSpan.FromSeconds(10);
 		_timeResponseDelay = timeResponseDelay ?? TimeSpan.Zero;
+		_consensus = consensus;
 	}
 
 	public Response SearchCar(Request request)
@@ -75,6 +82,11 @@ public class RentalBusinessLogic
 				ErrorCode.InvalidInput,
 				"Некорректный диапазон дат аренды");
 		}
+
+		await EnsureConsensusAsync(
+			request.Operation,
+			$"CarId={carId}; CustomerId={customerId}; " +
+			$"StartDate={startDate:yyyy-MM-dd}; EndDate={endDate:yyyy-MM-dd}");
 
 		CreateRentalProcessingStarted?.Invoke(request);
 		await Task.Delay(_raceConditionDelay);
@@ -175,7 +187,7 @@ public class RentalBusinessLogic
 		return Ok(request, result.rental);
 	}
 
-	public Response CancelRental(Request request)
+	public async Task<Response> CancelRentalAsync(Request request)
 	{
 		var payload = Deserialize<CancelRentalPayload>(request);
 
@@ -185,6 +197,10 @@ public class RentalBusinessLogic
 				ErrorCode.InvalidInput,
 				"Поле 'RentalId' должно быть корректным числом");
 		}
+
+		await EnsureConsensusAsync(
+			request.Operation,
+			$"RentalId={rentalId}; NewStatus={RentalStatus.Cancelled}");
 
 		var result = _storage.Write(CreateContext(request), db =>
 		{
@@ -211,7 +227,7 @@ public class RentalBusinessLogic
 		return Ok(request, result);
 	}
 
-	public Response ReturnCar(Request request)
+	public async Task<Response> ReturnCarAsync(Request request)
 	{
 		var payload = Deserialize<ReturnCarPayload>(request);
 
@@ -221,6 +237,10 @@ public class RentalBusinessLogic
 				ErrorCode.InvalidInput,
 				"Поле 'RentalId' должно быть корректным числом");
 		}
+
+		await EnsureConsensusAsync(
+			request.Operation,
+			$"RentalId={rentalId}; NewStatus={RentalStatus.Completed}");
 
 		var returnedAt = DateTime.UtcNow;
 		var result = _storage.Write(CreateContext(request), db =>
@@ -324,6 +344,31 @@ public class RentalBusinessLogic
 			Success = true,
 			Data = JsonSerializer.SerializeToElement(data)
 		};
+	}
+
+	private async Task EnsureConsensusAsync(OperationType operation, string value)
+	{
+		if (_consensus is null) return;
+
+		ConsensusResult result;
+		try
+		{
+			result = await _consensus.ProposeAsync(operation.ToString(), value);
+		}
+		catch (InvalidOperationException exception)
+		{
+			throw new DomainException(
+				ErrorCode.ConsensusNotAchieved,
+				$"Операция отклонена: {exception.Message}");
+		}
+
+		if (!result.Achieved)
+		{
+			throw new DomainException(
+				ErrorCode.ConsensusNotAchieved,
+				$"Консенсус не достигнут: YES={result.YesVotes}, " +
+				$"требуется {result.RequiredVotes} из {result.Votes.Count}.");
+		}
 	}
 
 	private static void LogReservationStep(Request request, string step)
