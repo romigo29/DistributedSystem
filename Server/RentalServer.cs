@@ -104,7 +104,8 @@ public class RentalServer
                 }
             }
 
-            ServerLog.Write($"{connectionClientId}: отключился");
+            if (clientIdentified)
+                ServerLog.Write($"{connectionClientId}: отключился");
         }
     }
 

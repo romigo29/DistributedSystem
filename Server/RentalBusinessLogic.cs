@@ -30,7 +30,7 @@ public class RentalBusinessLogic
 		IConsensusCoordinator? consensus = null)
 	{
 		_storage = storage;
-		_raceConditionDelay = raceConditionDelay ?? TimeSpan.FromSeconds(10);
+		_raceConditionDelay = raceConditionDelay ?? TimeSpan.FromSeconds(3);
 		_timeResponseDelay = timeResponseDelay ?? TimeSpan.Zero;
 		_consensus = consensus;
 	}

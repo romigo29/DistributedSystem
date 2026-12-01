@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: car-rental-server
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: car-rental-server
+  template:
+    metadata:
+      labels:
+        app: car-rental-server
+    spec:
+      containers:
+        - name: server
+          image: car-rental-server:lab8
+          imagePullPolicy: IfNotPresent
+          stdin: true
+          ports:
+            - name: rental-tcp
+              containerPort: 5000
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: rental-tcp
+          env:
+            - name: APP_MODE
+              valueFrom:
+                configMapKeyRef:
+                  name: car-rental-config
+                  key: APP_MODE
+            - name: PRIMARY_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  name: car-rental-db
+                  key: PRIMARY_CONNECTION_STRING
+            - name: REPLICA_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef:
+                  name: car-rental-db
+                  key: REPLICA_CONNECTION_STRING

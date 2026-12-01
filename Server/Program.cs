@@ -9,6 +9,9 @@ internal class Program
 {
     private static async Task Main()
     {
+        var appMode = Environment.GetEnvironmentVariable("APP_MODE") ?? "default";
+        ServerLog.Write($"APP_MODE={appMode}");
+
         using var primary = new PostgresRentalRepository(StorageConnectionStrings.Primary);
         using var replica = new PostgresRentalRepository(StorageConnectionStrings.Replica);
         var storage = new ReplicatedRentalStorage(primary, replica);

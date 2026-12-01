@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: car-rental-server
+spec:
+  type: ClusterIP
+  selector:
+    app: car-rental-server
+  ports:
+    - name: rental-tcp
+      protocol: TCP
+      port: 5000
+      targetPort: rental-tcp
