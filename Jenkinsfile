@@ -64,16 +64,10 @@ pipeline {
             }
             steps {
                 sh '''
-                    image="car-rental-server:${BUILD_NUMBER}"
-
-                    kube() {
-                        kubectl --context=docker-desktop --namespace=default "$@"
-                    }
-
-                    kube set image deployment/car-rental-server server="$image"
-                    kube rollout status deployment/car-rental-server 
-                    kube get deployment/car-rental-server 
-                '''
+                    kubectl set image deployment/car-rental-server server="car-rental-server:${BUILD_NUMBER}"
+                    kubectl rollout status deployment/car-rental-server --timeout=5m
+                    kubectl get deployment/car-rental-server -o wide
+                    kubectl get pods -l app=car-rental-server                '''
             }
         }
     }
