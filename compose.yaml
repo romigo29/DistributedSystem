@@ -7,8 +7,9 @@ services:
       context: .
       dockerfile: Server/Dockerfile
     environment:
-      PRIMARY_CONNECTION_STRING: "Host=primary;Port=5432;Database=car_rental;Username=rental;Password=${RENTAL_DB_PASSWORD:-rental_local_password};Timeout=2;Command Timeout=5;Pooling=false"
-      REPLICA_CONNECTION_STRING: "Host=replica;Port=5432;Database=car_rental;Username=rental;Password=${RENTAL_DB_PASSWORD:-rental_local_password};Timeout=2;Command Timeout=5;Pooling=false"
+      PGPASSWORD: ${RENTAL_DB_PASSWORD:?Set RENTAL_DB_PASSWORD in the local environment or .env}
+      PRIMARY_CONNECTION_STRING: "Host=primary;Port=5432;Database=car_rental;Username=rental;Timeout=2;Command Timeout=5;Pooling=false"
+      REPLICA_CONNECTION_STRING: "Host=replica;Port=5432;Database=car_rental;Username=rental;Timeout=2;Command Timeout=5;Pooling=false"
     ports:
       - "127.0.0.1:5000:5000"
     depends_on:
@@ -26,7 +27,7 @@ services:
     environment:
       POSTGRES_DB: car_rental
       POSTGRES_USER: rental
-      POSTGRES_PASSWORD: "${RENTAL_DB_PASSWORD:-rental_local_password}"
+      POSTGRES_PASSWORD: "${RENTAL_DB_PASSWORD:?Set RENTAL_DB_PASSWORD in the local environment or .env}"
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
@@ -45,7 +46,7 @@ services:
     environment:
       POSTGRES_DB: car_rental
       POSTGRES_USER: rental
-      POSTGRES_PASSWORD: "${RENTAL_DB_PASSWORD:-rental_local_password}"
+      POSTGRES_PASSWORD: "${RENTAL_DB_PASSWORD:?Set RENTAL_DB_PASSWORD in the local environment or .env}"
     ports:
       - "127.0.0.1:5433:5432"
     volumes:

@@ -10,12 +10,12 @@ public static class StorageConnectionStrings
 {
 	private const string PrimaryDefault =
 		"Host=127.0.0.1;Port=5432;Database=car_rental;" +
-		"Username=rental;Password=rental_local_password;" +
+		"Username=rental;" +
 		"Timeout=2;Command Timeout=5;Pooling=false";
 
 	private const string ReplicaDefault =
 		"Host=127.0.0.1;Port=5433;Database=car_rental;" +
-		"Username=rental;Password=rental_local_password;" +
+		"Username=rental;" +
 		"Timeout=2;Command Timeout=5;Pooling=false";
 
 	public static string Primary =>

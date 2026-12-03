@@ -2,7 +2,9 @@ name: riot-jenkins
 
 services:
   jenkins:
-    image: jenkins/jenkins:lts-jdk21
+    image: riot-jenkins:local
+    build:
+      context: ./Jenkins
     restart: unless-stopped
     ports:
       - "127.0.0.1:8081:8080"

@@ -26,7 +26,8 @@ param(
     [int] $TimeoutSeconds = 5,
 
     [ValidateRange(0, 5)]
-    [int] $ConsensusRetries = 2
+    [int] $ConsensusRetries = 2,
+    [switch] $SkipComposeCalendar
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,7 +44,7 @@ if ($Scenario -eq 'Rental') {
     $occupiedPeriods = @()
     $composeFile = Join-Path (Split-Path -Parent $PSScriptRoot) 'compose.yaml'
     $publishedAddress = $null
-    if ((Test-Path -LiteralPath $composeFile) -and (Get-Command docker -ErrorAction SilentlyContinue)) {
+    if (-not $SkipComposeCalendar -and (Test-Path -LiteralPath $composeFile) -and (Get-Command docker -ErrorAction SilentlyContinue)) {
         try {
             $addresses = @(docker compose -f $composeFile port server 5000 2>$null)
             if ($LASTEXITCODE -eq 0) {
@@ -78,7 +79,7 @@ WHERE carid = $CarId AND status IN (0, 1) AND enddate >= DATE '$firstDay';
         })
         $occupiedPeriods = @($occupiedPeriods | Sort-Object Start)
     }
-    else {
+    elseif (-not $SkipComposeCalendar) {
         Write-Warning "The Compose rental calendar could not be verified for port $Port. Check that the dates starting at -StartDate are free."
     }
 
