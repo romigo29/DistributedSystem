@@ -23,6 +23,7 @@ pipeline {
                     dotnet --version
                     git --version
                     docker --version
+                    docker info
                     kubectl version --client
                 '''
             }
