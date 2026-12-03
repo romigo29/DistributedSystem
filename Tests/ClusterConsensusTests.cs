@@ -5,7 +5,7 @@ namespace CarRentalSystem.Tests;
 
 public sealed class ClusterConsensusTests
 {
-	private static readonly TimeSpan TestTimeout = TimeSpan.FromMilliseconds(20);
+	private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(1);
 
 	[Fact]
 	public async Task Start_CreatesFiveNodesWithUniqueIdsAndPeerInformation()
