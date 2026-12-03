@@ -62,7 +62,6 @@ pipeline {
                     kubectl set image deployment/car-rental-server server="car-rental-server:${BUILD_NUMBER}"
                     kubectl rollout status deployment/car-rental-server --timeout=5m
                     kubectl get deployment/car-rental-server -o wide
-                    kubectl get pods
                     kubectl get services'''
             }
         }
