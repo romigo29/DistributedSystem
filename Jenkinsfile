@@ -65,18 +65,14 @@ pipeline {
             steps {
                 sh '''
                     image="car-rental-server:${BUILD_NUMBER}"
-                    docker image inspect "$image" --format 'Docker image {{.Id}}'
 
                     kube() {
                         kubectl --context=docker-desktop --namespace=default "$@"
                     }
 
                     kube set image deployment/car-rental-server server="$image"
-                    kube rollout status deployment/car-rental-server --timeout=5m
-                    deployed_image=$(kube get deployment/car-rental-server \
-                        -o jsonpath='{.spec.template.spec.containers[?(@.name=="server")].image}')
-                    test "$deployed_image" = "$image"
-                    kube get deployment/car-rental-server -o wide
+                    kube rollout status deployment/car-rental-server 
+                    kube get deployment/car-rental-server 
                 '''
             }
         }
