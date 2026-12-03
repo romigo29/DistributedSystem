@@ -40,8 +40,8 @@ rm -- "$run_dir/password"
     -o "-c listen_addresses= -c unix_socket_directories=$PGHOST" -w start
 
 psql -X --quiet --set ON_ERROR_STOP=1 --dbname postgres --file Database/04_test_database.sql
-connection="Host=$PGHOST;Port=$PGPORT;Username=$PGUSER;Timeout=15;Command Timeout=30;Pooling=false"
-export CAR_RENTAL_TEST_CONNECTION_STRING="$connection;Database=car_rental_tests"
+connection="Host=$PGHOST;Port=$PGPORT;Username=$PGUSER;Timeout=15;Command Timeout=30"
+export CAR_RENTAL_TEST_CONNECTION_STRING="$connection;Database=car_rental_tests;Pooling=false"
 dotnet test Tests/Tests.csproj --configuration Release --no-build --no-restore \
     --logger 'trx;LogFileName=tests.trx' --results-directory "$results_dir"
 
@@ -51,8 +51,9 @@ for database in car_rental car_rental_replica; do
         --file Database/01_schema.sql --file Database/02_procedures.sql --file Database/03_seed.sql
 done
 
-export PRIMARY_CONNECTION_STRING="$connection;Database=car_rental"
-export REPLICA_CONNECTION_STRING="$connection;Database=car_rental_replica"
+# Reuse database connections across the concurrent load test requests.
+export PRIMARY_CONNECTION_STRING="$connection;Database=car_rental;Pooling=true"
+export REPLICA_CONNECTION_STRING="$connection;Database=car_rental_replica;Pooling=true"
 dotnet Server/bin/Release/net8.0/Server.dll </dev/null > "$results_dir/server.log" 2>&1 &
 server_pid=$!
 
