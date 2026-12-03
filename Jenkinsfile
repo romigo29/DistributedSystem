@@ -51,5 +51,11 @@ pipeline {
                 }
             }
         }
+
+        stage('Package') {
+            steps {
+                sh 'docker build -f Server/Dockerfile -t "car-rental-server:${BUILD_NUMBER}" .'
+            }
+        }
     }
 }

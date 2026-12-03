@@ -25,6 +25,8 @@ RUN curl --fail --silent --show-error --location \
     && apt-get install -y --no-install-recommends postgresql-17 powershell \
     && rm -rf /var/lib/apt/lists/* /tmp/packages-microsoft-prod.deb
 
+COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
+
 ENV DOTNET_ROOT=/usr/share/dotnet
 ENV PATH="/usr/share/dotnet:${PATH}"
 

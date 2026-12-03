@@ -8,8 +8,16 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8081:8080"
+    group_add:
+      - "${JENKINS_DOCKER_SOCKET_GID:-0}"
     volumes:
       - jenkins_home:/var/jenkins_home
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false
 
 volumes:
   jenkins_home:
