@@ -10,7 +10,7 @@ internal class Program
     private static async Task Main()
     {
         var appMode = Environment.GetEnvironmentVariable("APP_MODE") ?? "default";
-        ServerLog.Write($"APP_MODE={appMode}");
+        ServerLog.Write($"APP_MODE={appMode} SERVICE=car-rental-server");
 
         using var primary = new PostgresRentalRepository(StorageConnectionStrings.Primary);
         using var replica = new PostgresRentalRepository(StorageConnectionStrings.Replica);
