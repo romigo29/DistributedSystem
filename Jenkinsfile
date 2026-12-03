@@ -25,6 +25,13 @@ pipeline {
                     docker --version
                     docker info
                     kubectl version --client
+                    kubectl cluster-info
+			    kubectl get nodes
+			    kubectl get deployments
+			    kubectl get pods
+			    kubectl describe deployment car-rental-server
+			    
+
                 '''
             }
         }
