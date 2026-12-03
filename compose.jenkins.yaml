@@ -6,6 +6,7 @@ services:
     build:
       context: ./Jenkins
     restart: unless-stopped
+    shm_size: 256m
     ports:
       - "127.0.0.1:8081:8080"
     group_add:

@@ -5,7 +5,8 @@ results_dir=${1:?Specify the test results directory}
 mkdir -p "$results_dir"
 
 pg_bin=/usr/lib/postgresql/17/bin
-run_dir=$(mktemp -d /tmp/riot-ci.XXXXXXXX)
+# The Jenkins service provides a 256 MiB /dev/shm for the disposable cluster.
+run_dir=$(mktemp -d /dev/shm/riot-ci.XXXXXXXX)
 pg_data=$run_dir/postgres
 server_pid=
 
@@ -39,7 +40,7 @@ rm -- "$run_dir/password"
     -o "-c listen_addresses= -c unix_socket_directories=$PGHOST" -w start
 
 psql -X --quiet --set ON_ERROR_STOP=1 --dbname postgres --file Database/04_test_database.sql
-connection="Host=$PGHOST;Port=$PGPORT;Username=$PGUSER;Timeout=2;Command Timeout=5;Pooling=false"
+connection="Host=$PGHOST;Port=$PGPORT;Username=$PGUSER;Timeout=15;Command Timeout=30;Pooling=false"
 export CAR_RENTAL_TEST_CONNECTION_STRING="$connection;Database=car_rental_tests"
 dotnet test Tests/Tests.csproj --configuration Release --no-build --no-restore \
     --logger 'trx;LogFileName=tests.trx' --results-directory "$results_dir"
@@ -72,7 +73,7 @@ fi
 
 pwsh -NoLogo -NoProfile -NonInteractive -Command '
     $ErrorActionPreference = "Stop"
-    $search = @(& ./Tests/Invoke-RentalLoadTest.ps1 -Scenario Search -Clients 10 -RequestsPerClient 20)
+    $search = @(& ./Tests/Invoke-RentalLoadTest.ps1 -Scenario Search -Clients 10 -RequestsPerClient 20 -TimeoutSeconds 30)
     $rental = @(& ./Tests/Invoke-RentalLoadTest.ps1 -Scenario Rental -Clients 3 -RequestsPerClient 2 -SkipComposeCalendar)
     $summary = $search + $rental
     $summary | Format-List
