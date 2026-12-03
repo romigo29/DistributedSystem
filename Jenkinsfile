@@ -10,6 +10,10 @@ pipeline {
         pollSCM('H/2 * * * *')
     }
 
+    parameters {
+        booleanParam(name: 'CHECK_KUBERNETES', defaultValue: false, description: 'Run diagnostics against the configured Kubernetes cluster')
+    }
+
     stages {
         stage('Checkout') {
             steps {
@@ -25,13 +29,6 @@ pipeline {
                     docker --version
                     docker info
                     kubectl version --client
-                    kubectl cluster-info
-			    kubectl get nodes
-			    kubectl get deployments
-			    kubectl get pods
-			    kubectl describe deployment car-rental-server
-			    
-
                 '''
             }
         }
@@ -62,6 +59,22 @@ pipeline {
         stage('Package') {
             steps {
                 sh 'docker build -f Server/Dockerfile -t "car-rental-server:${BUILD_NUMBER}" .'
+            }
+        }
+
+        stage('Kubernetes diagnostics') {
+            when {
+                expression { params.CHECK_KUBERNETES == true }
+            }
+            steps {
+                sh '''
+                    kubectl config current-context
+                    kubectl cluster-info
+                    kubectl get nodes
+                    kubectl get deployments
+                    kubectl get pods
+                    kubectl describe deployment car-rental-server
+                '''
             }
         }
     }
