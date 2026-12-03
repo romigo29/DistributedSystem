@@ -10,10 +10,6 @@ pipeline {
         pollSCM('H/2 * * * *')
     }
 
-    parameters {
-        booleanParam(name: 'CHECK_KUBERNETES', defaultValue: false, description: 'Run diagnostics against the configured Kubernetes cluster')
-    }
-
     stages {
         stage('Checkout') {
             steps {
@@ -63,9 +59,6 @@ pipeline {
         }
 
         stage('Kubernetes diagnostics') {
-            when {
-                expression { params.CHECK_KUBERNETES == true }
-            }
             steps {
                 sh '''
                     kubectl config current-context
