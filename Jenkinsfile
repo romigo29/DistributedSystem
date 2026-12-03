@@ -45,11 +45,6 @@ pipeline {
             steps {
                 sh 'bash Tests/Invoke-JenkinsTests.sh "TestResults/ci-${BUILD_NUMBER}"'
             }
-            post {
-                always {
-                    archiveArtifacts artifacts: "TestResults/ci-${env.BUILD_NUMBER}/**", allowEmptyArchive: true
-                }
-            }
         }
 
         stage('Package') {
@@ -67,7 +62,7 @@ pipeline {
                     kubectl set image deployment/car-rental-server server="car-rental-server:${BUILD_NUMBER}"
                     kubectl rollout status deployment/car-rental-server --timeout=5m
                     kubectl get deployment/car-rental-server -o wide
-                    kubectl get pods -l app=car-rental-server                '''
+                    kubectl get pods'''
             }
         }
     }
