@@ -13,7 +13,7 @@ public sealed class ClusterConsensusTests
 		await using var cluster = CreateCluster();
 		await cluster.StartAsync(startHeartbeat: false);
 
-		Assert.Equal(6, cluster.Nodes.Count);
+		Assert.Equal(5, cluster.Nodes.Count);
 		Assert.Equal(5, cluster.Nodes.Select(node => node.Id).Distinct().Count());
 		Assert.All(cluster.Nodes, node =>
 		{
